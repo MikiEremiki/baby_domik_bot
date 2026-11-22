@@ -46,7 +46,7 @@ from utilities.utl_ticket import (
     cancel_tickets_db_and_gspread, create_tickets_and_people)
 from utilities.utl_kbd import add_btn_back_and_cancel
 from settings.settings import (
-    COMMAND_DICT, RESERVE_TIMEOUT
+    COMMAND_DICT, RESERVE_TIMEOUT, SUBSCRIPTION_INFO_BOT
 )
 
 reserve_hl_logger = logging.getLogger('bot.reserve_hl')
@@ -195,15 +195,19 @@ async def show_reservation_summary(update: Update,
     else:
         text += f"<b>Стоимость:</b> {int(chose_price)} руб."
 
-    text += "<br><br>Если вас всё устраивает, вы можете переходить к оплате."
-    refund = context.bot_data.get('settings', {}).get('REFUND_INFO', '')
-    if refund:
-        text += f"<br><br>{refund}"
-
     # Обновляем текст для уведомления админа и пользователя
     chose_base_ticket_id = reserve_user_data['chose_base_ticket_id']
     chose_base_ticket = await db_postgres.get_base_ticket(
         context.session, chose_base_ticket_id)
+
+    # Информация об абонементе
+    if chose_base_ticket.flag_season_ticket:
+        text += f"<br><br><b>{SUBSCRIPTION_INFO_BOT}</b>"
+
+    text += "<br><br>Если вас всё устраивает, вы можете переходить к оплате."
+    refund = context.bot_data.get('settings', {}).get('REFUND_INFO', '')
+    if refund:
+        text += f"<br><br>{refund}"
     text_select_event = reserve_user_data['text_select_event']
     notification_text = (f'{text_select_event}<br>'
                          f'Вариант бронирования:<br>'
