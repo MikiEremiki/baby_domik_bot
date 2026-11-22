@@ -303,6 +303,17 @@ async def show_event_details(
         'sessions': sessions,
     }
 
+    # Materials carousel data
+    materials = []
+    if e.materials:
+        for m in e.materials:
+            materials.append({
+                'id': m.id,
+                'title': m.title,
+                'description': m.description,
+                'image_url': m.image_url,
+            })
+
     t_render0 = time.perf_counter()
     response = templates.TemplateResponse(
         request=request,
@@ -312,6 +323,7 @@ async def show_event_details(
             'sessions': sessions,
             'current_place_id': place_id,
             'places_footnotes': places_footnotes,
+            'materials': materials,
         },
     )
     if hasattr(request.state, 'timings'):

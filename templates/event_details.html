@@ -126,4 +126,27 @@
     </ul>
 </section>
 {% endif %}
+
+{% if materials %}
+<section class="mt-6">
+    <h3 class="text-lg font-semibold text-slate-800 mb-3">Дополнительные материалы</h3>
+    <div class="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-2 -mx-4 px-4 scrollbar-thin">
+        {% for material in materials %}
+        <div class="flex-none w-72 snap-start rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+            <div class="aspect-video bg-slate-100 overflow-hidden">
+                <img src="/{{ material.image_url }}" alt="{{ material.title or 'Материал' }}" class="w-full h-full object-cover">
+            </div>
+            <div class="p-3">
+                {% if material.title %}
+                <h4 class="text-sm font-semibold text-slate-800">{{ material.title }}</h4>
+                {% endif %}
+                {% if material.description %}
+                <p class="mt-1 text-xs text-slate-600 line-clamp-3">{{ material.description }}</p>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
 {% endblock %}

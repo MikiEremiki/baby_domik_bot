@@ -5,7 +5,7 @@ from telegram.ext import (
 
 from handlers import (
     support_hl, promotion_hl, schedule_hl, place_hl, auto_sending_hl,
-    command_mgmt_hl,
+    command_mgmt_hl, event_materials_hl,
 )
 from handlers.sub_hl import (
     update_base_ticket_data, update_theater_event_data,
@@ -143,6 +143,11 @@ states = {
                              r'^as_confirm_del_(\d+)$'),
         CallbackQueryHandler(auto_sending_hl.auto_sending_manual_send_start,
                              r'^as_manual_(\d+)$'),
+        # Event materials
+        CallbackQueryHandler(event_materials_hl.theater_event_materials_list,
+                             r'^event_materials_list_(\d+)$'),
+        CallbackQueryHandler(event_materials_hl.delete_material,
+                             r'^event_materials_delete_(\d+)$'),
     ],
     # Auto-sending wizard: Name
     AS_NAME: [

@@ -33,6 +33,7 @@ from conv_hl import (
     profile_conv_hl,
     tickets_conv_hl,
     tickets_admin_conv_hl,
+    event_materials_conv_hl,
 )
 from middleware import (
     add_glob_on_off_middleware,
@@ -116,6 +117,7 @@ def _add_conversation_handlers(application: Application):
         reserve_admin_conv_hl,
         migration_admin_conv_hl,
         afisha_conv_hl,
+        event_materials_conv_hl,
         support_conv_hl,
     ]
     application.add_handlers(conversation_handlers)
