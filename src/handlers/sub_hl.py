@@ -533,11 +533,16 @@ async def create_and_send_payment(
         'Я оплатил(-а)',
         callback_data='confirm_payment'
     )
+    button_subscription = InlineKeyboardButton(
+        'У меня абонемент',
+        callback_data='confirm_payment'
+    )
     postfix_for_cancel = f'{context.user_data['postfix_for_cancel']}|'
     button_cancel = add_btn_back_and_cancel(
         postfix_for_cancel=postfix_for_cancel, add_back_btn=False)
     keyboard.append([button_payment])
     keyboard.append([button_confirm])
+    keyboard.append([button_subscription])
     keyboard.append(button_cancel)
     reply_markup = InlineKeyboardMarkup(keyboard)
     refund = context.bot_data.get('settings', {}).get('REFUND_INFO', '')

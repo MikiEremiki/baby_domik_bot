@@ -204,7 +204,7 @@ async def show_reservation_summary(update: Update,
     if chose_base_ticket.flag_season_ticket:
         text += f"<br><br><b>{SUBSCRIPTION_INFO_BOT}</b>"
 
-    text += "<br><br>Если вас всё устраивает, вы можете переходить к оплате."
+    text += "<br><br>Если все данные указаны верно нажмите <b>Продолжить</b>"
     refund = context.bot_data.get('settings', {}).get('REFUND_INFO', '')
     if refund:
         text += f"<br><br>{refund}"
@@ -220,7 +220,7 @@ async def show_reservation_summary(update: Update,
 
     # Клавиатура
     keyboard = [
-        [InlineKeyboardButton("💳 Перейти к оплате", callback_data='PAY')]
+        [InlineKeyboardButton("Продолжить", callback_data='PAY')]
     ]
 
     command = context.user_data.get('command', '')
