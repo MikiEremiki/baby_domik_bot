@@ -1,13 +1,15 @@
 from telegram.ext import (
-    CallbackQueryHandler, ConversationHandler, MessageHandler,
+    CallbackQueryHandler, MessageHandler,
     filters,
 )
 
 from handlers import event_materials_hl
-from conv_hl import cancel_callback_handler, common_fallbacks
+from conv_hl import (
+    build_conversation_handler, cancel_callback_handler, common_fallbacks,
+)
 
 
-event_materials_conv_hl = ConversationHandler(
+event_materials_conv_hl = build_conversation_handler(
     entry_points=[
         CallbackQueryHandler(
             event_materials_hl.add_material_start,

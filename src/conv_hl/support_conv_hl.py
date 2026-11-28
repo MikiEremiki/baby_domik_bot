@@ -1,5 +1,5 @@
 from telegram.ext import (
-    ConversationHandler, CommandHandler, CallbackQueryHandler, MessageHandler,
+    CommandHandler, CallbackQueryHandler, MessageHandler,
     filters,
 )
 
@@ -14,7 +14,8 @@ from handlers.sub_hl import (
     update_place_data
 )
 from conv_hl import (
-    F_text_and_no_command, cancel_callback_handler, back_callback_handler,
+    build_conversation_handler, F_text_and_no_command,
+    cancel_callback_handler, back_callback_handler,
     common_fallbacks
 )
 from settings.settings import COMMAND_DICT
@@ -484,7 +485,7 @@ states = {
 }
 
 
-support_conv_hl = ConversationHandler(
+support_conv_hl = build_conversation_handler(
     entry_points=[
         CommandHandler('settings',
                        support_hl.start_settings),

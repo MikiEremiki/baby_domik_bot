@@ -1,12 +1,13 @@
 from telegram.ext import (
-    ConversationHandler, CommandHandler, MessageHandler, CallbackQueryHandler,
+    CommandHandler, MessageHandler, CallbackQueryHandler,
     filters,
 )
 from telegram.ext.filters import Text
 
 from handlers import reserve_hl, reserve_admin_hl, main_hl, offer_hl, ticket_hl
 from conv_hl import (
-    handlers_event_selection, handlers_client_data_selection,
+    build_conversation_handler, handlers_event_selection,
+    handlers_client_data_selection,
     cancel_callback_handler, back_callback_handler,
     F_text_and_no_command, common_fallbacks
 )
@@ -169,7 +170,7 @@ for key in handlers_client_data_selection.keys():
     states[key] = handlers_client_data_selection[key]
 
 
-reserve_conv_hl = ConversationHandler(
+reserve_conv_hl = build_conversation_handler(
     entry_points=[
         CommandHandler(COMMAND_DICT['RESERVE'][0], reserve_hl.choice_mode),
         CommandHandler(COMMAND_DICT['RESERVE_ADMIN'][0],
@@ -181,5 +182,6 @@ reserve_conv_hl = ConversationHandler(
     fallbacks=common_fallbacks,
     name='reserve',
     persistent=True,
-    allow_reentry=True
+    allow_reentry=True,
+    per_message=False,
 )

@@ -1,14 +1,16 @@
 """Conversation handler for /tickets — клиентский просмотр своих билетов."""
 from __future__ import annotations
 
-from telegram.ext import ConversationHandler, CommandHandler, CallbackQueryHandler
+from telegram.ext import CommandHandler, CallbackQueryHandler
 
 from handlers.tickets_user import TICKETS_MENU, show_tickets, tickets_callback
-from conv_hl import common_fallbacks, cancel_callback_handler
+from conv_hl import (
+    build_conversation_handler, common_fallbacks, cancel_callback_handler,
+)
 from settings.settings import COMMAND_DICT
 
 
-tickets_conv_hl = ConversationHandler(
+tickets_conv_hl = build_conversation_handler(
     entry_points=[
         CommandHandler(COMMAND_DICT['TICKETS'][0], show_tickets),
     ],

@@ -1,6 +1,9 @@
-from warnings import filterwarnings
+from warnings import catch_warnings, filterwarnings
 
-from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler, filters
+from telegram.ext import (
+    CallbackQueryHandler, CommandHandler, ConversationHandler, MessageHandler,
+    filters,
+)
 from telegram.warnings import PTBUserWarning
 
 from handlers import main_hl, reserve_hl
@@ -14,11 +17,15 @@ common_fallbacks = [
     CommandHandler('reset', main_hl.reset),
 ]
 
-filterwarnings(
-    action='ignore',
-    message=r'.*CallbackQueryHandler',
-    category=PTBUserWarning,
-)
+
+def build_conversation_handler(*args, **kwargs):
+    with catch_warnings():
+        filterwarnings(
+            action='ignore',
+            message=r"If 'per_message=False', 'CallbackQueryHandler'",
+            category=PTBUserWarning,
+        )
+        return ConversationHandler(*args, **kwargs)
 
 
 handlers_event_selection = {

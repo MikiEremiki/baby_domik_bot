@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
-    ConversationHandler, CommandHandler, ContextTypes, MessageHandler,
+    CommandHandler, ContextTypes, MessageHandler,
     CallbackQueryHandler,
 )
 
@@ -32,6 +32,7 @@ from utilities.utl_func import set_back_context
 from utilities.utl_kbd import add_btn_back_and_cancel
 from sulguk import transform_html
 from conv_hl import (
+    build_conversation_handler,
     cancel_callback_handler,
     F_text_and_no_command, common_fallbacks,
     handlers_event_selection,
@@ -184,7 +185,7 @@ for state_key in states:
     states[state_key].append(CallbackQueryHandler(main_back, pattern='^Назад'))
 
 
-tickets_admin_conv_hl = ConversationHandler(
+tickets_admin_conv_hl = build_conversation_handler(
     entry_points=[
         CommandHandler(COMMAND_DICT['TICKETS_ADMIN'][0], enter_tickets_admin),
     ],

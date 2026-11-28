@@ -1,53 +1,66 @@
 import asyncio
 import logging
 import uuid
-from typing import List, Union, Optional
 
 from requests import ConnectTimeout
 from sqlalchemy import select
-from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
 from sulguk import transform_html
 from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    MessageId,
+    ReplyKeyboardMarkup,
     Update,
-    InlineKeyboardMarkup, InlineKeyboardButton,
-    ReplyKeyboardMarkup, KeyboardButton, MessageId
 )
 from telegram.constants import ChatAction
-from telegram.error import BadRequest, TimedOut, NetworkError
+from telegram.error import BadRequest, NetworkError, TimedOut
 from telegram.ext import ContextTypes, ConversationHandler
 from yookassa import Payment
 
 from api.googlesheets import write_client_reserve
 from api.gspread_pub import publish_write_client_reserve
 from api.yookassa_connect import create_param_payment
-from db import db_postgres, TheaterEvent
-from db.enum import TicketStatus
+from db import TheaterEvent, db_postgres
 from db.db_googlesheets import (
-    load_base_tickets, load_special_ticket_price,
-    load_schedule_events, load_theater_events, load_custom_made_format,
     decrease_free_and_increase_nonconfirm_seat,
-    load_promotions, load_places,
+    load_base_tickets,
+    load_custom_made_format,
+    load_places,
+    load_promotions,
+    load_schedule_events,
+    load_special_ticket_price,
+    load_theater_events,
 )
+from db.db_postgres import update_promotions_from_googlesheets
+from db.enum import TicketStatus
+from handlers.receipt_hl import build_receipt_button_row
 from schedule.scheduler_jobs import schedule_notification_job
 from settings.settings import ADMIN_GROUP, FILE_ID_RULES, OFFER
 from utilities.utl_func import (
-    get_formatted_date_and_time_of_event, get_schedule_event_ids_studio,
-    create_approve_and_reject_replay, set_back_context,
-    clean_context_on_end_handler, create_str_info_by_schedule_event_id,
+    clean_context_on_end_handler,
+    create_approve_and_reject_replay,
+    create_str_info_by_schedule_event_id,
+    get_formatted_date_and_time_of_event,
+    get_schedule_event_ids_studio,
+    set_back_context,
 )
-from handlers.receipt_hl import build_receipt_button_row
-from utilities.utl_place import effective_place
-from utilities.utl_retry import retry_on_timeout
 from utilities.utl_googlesheets import update_ticket_db_and_gspread
 from utilities.utl_kbd import (
-    create_email_confirm_btn, add_btn_back_and_cancel, create_adult_confirm_btn)
-from db.db_postgres import update_promotions_from_googlesheets
+    add_btn_back_and_cancel,
+    create_adult_confirm_btn,
+    create_email_confirm_btn,
+)
+from utilities.utl_place import effective_place
+from utilities.utl_retry import retry_on_timeout
+from utilities.utl_text import format_receipt_description
 from utilities.utl_ticket import (
-    create_tickets_and_people, cancel_ticket_db_when_end_handler,
+    cancel_ticket_db_when_end_handler,
+    create_tickets_and_people,
     format_ticket_contacts,
 )
-from utilities.utl_text import format_receipt_description
 
 sub_hl_logger = logging.getLogger('bot.sub_hl')
 
@@ -194,7 +207,7 @@ async def update_promotion_data(
     try:
         await update.callback_query.answer()
         return 'updates'
-    except Exception:
+    except (BadRequest, NetworkError):
         return ConversationHandler.END
 
 
@@ -240,7 +253,7 @@ async def update_place_data(
         text = 'Локации обновлены'
         await update.effective_chat.send_message(text)
         sub_hl_logger.info(text)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         sub_hl_logger.error(f'Ошибка обновления локаций: {e}')
         await context.session.rollback()
         text = f"Ошибка при обновлении локаций: {e}"
@@ -302,7 +315,7 @@ async def update_schedule_event_data(update: Update,
         await context.session.rollback()
         text = "Сначала, выполните обновление репертуара"
         await update.effective_chat.send_message(text)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         sub_hl_logger.error(f'Ошибка обновления расписания: {e}')
         await context.session.rollback()
         text = f"Ошибка при обновлении расписания: {e}"
@@ -320,7 +333,7 @@ async def get_theater_and_schedule_events_by_month(context, schedule_events,
             if event.theater_event_id not in theatre_event_ids:
                 theatre_event_ids.append(event.theater_event_id)
             schedule_events_filter_by_month.append(event)
-    theater_events: List[
+    theater_events: list[
         TheaterEvent] = await db_postgres.get_theater_events_by_ids(
         context.session,
         theatre_event_ids)
@@ -401,9 +414,9 @@ async def create_and_send_payment(
             base_ticket_dto,
             ticket_status_value
         )
-    except Exception as e:
+    except Exception:
         sub_hl_logger.exception(
-            f'Failed to publish gspread task, fallback to direct call: {e}')
+            'Failed to publish gspread task, fallback to direct call')
         res = await write_client_reserve(sheet_id_domik,
                                          reserve_user_data,
                                          chat_id,
@@ -469,7 +482,7 @@ async def create_and_send_payment(
             asyncio.to_thread(Payment.create, param, idempotency_id),
             timeout=10.0
         )
-    except asyncio.TimeoutError as e:
+    except TimeoutError as e:
         sub_hl_logger.error(
             f'YooKassa gateway error for ticket_ids={ticket_ids}: {e}')
 
@@ -510,8 +523,8 @@ async def create_and_send_payment(
     except ConnectTimeout as e:
         sub_hl_logger.error(f'ConnectTimeout error: {e}')
         await update.effective_chat.send_message(
-            f'Проблема с соединением. Напишите об этом в бота или напрямую '
-            f'администратору. Мы свяжемся с вами для индивидуального оформления брони.'
+            'Проблема с соединением. Напишите об этом в бота или напрямую '
+            'администратору. Мы свяжемся с вами для индивидуального оформления брони.'
         )
         await clean_context_on_end_handler(sub_hl_logger, context)
         return ConversationHandler.END
@@ -590,6 +603,7 @@ async def create_and_send_payment(
 async def processing_successful_payment(
         update: Update,
         context: 'ContextTypes.DEFAULT_TYPE',
+        edit_success_message: bool = True,
 ):
     query = update.callback_query
     if query:
@@ -597,7 +611,8 @@ async def processing_successful_payment(
             await query.answer()
         except NetworkError as e:
             sub_hl_logger.error(e)
-        await query.edit_message_text('Платеж успешно обработан')
+        if edit_success_message:
+            await query.edit_message_text('Платеж успешно обработан')
 
     reserve_user_data = context.user_data['reserve_user_data']
     command = context.user_data['command']
@@ -622,11 +637,11 @@ async def processing_successful_payment(
                                                status=new_ticket_status)
 
         if new_ticket_status == TicketStatus.RESERVED:
-            text = f'#Резерв<br>'
-            text += f'Места успешно зарезервированы (оплата позже)<br>'
+            text = '#Резерв<br>'
+            text += 'Места успешно зарезервированы (оплата позже)<br>'
         else:
-            text = f'#Бронирование<br>'
-            text += f'Платеж успешно обработан<br>'
+            text = '#Бронирование<br>'
+            text += 'Платеж успешно обработан<br>'
 
         booking_details = await get_booking_admin_text(
             context, ticket_ids, user, context.user_data,
@@ -703,18 +718,17 @@ async def create_reply_markup_and_msg_id_for_admin(update, context):
     command = context.user_data['command']
     reply_markup = None
     message_id_for_admin = None
-    if 'reserve' in command or 'studio' in command:
-        if '_admin' not in command:
-            message_id_for_admin = await forward_message_to_admin(update, context)
+    if ('reserve' in command or 'studio' in command) and '_admin' not in command:
+        message_id_for_admin = await forward_message_to_admin(update, context)
 
-            message_id_buy_info = context.user_data['common_data']['message_id_buy_info']
+        message_id_buy_info = context.user_data['common_data']['message_id_buy_info']
 
-            reply_markup = create_approve_and_reject_replay(
-                'reserve' if 'reserve' in command else 'studio',
-                f'{update.effective_user.id} {message_id_buy_info}'
-            )
-            context.user_data['common_data'][
-                'message_id_for_admin'] = message_id_for_admin
+        reply_markup = create_approve_and_reject_replay(
+            'reserve' if 'reserve' in command else 'studio',
+            f'{update.effective_user.id} {message_id_buy_info}'
+        )
+        context.user_data['common_data'][
+            'message_id_for_admin'] = message_id_for_admin
     return message_id_for_admin, reply_markup
 
 
@@ -827,7 +841,7 @@ async def send_by_ticket_info(update, context):
     text += 'Если чек не пришёл на почту и нужен вам для личных целей, обратитесь к администратору или напишите боту: «Мне нужен чек». По возможности укажите номер билета.<br><br>'
     common_data = context.user_data.get('common_data', {})
     text += common_data.get('text_for_notification_massage', '')
-    text += f'__________<br>'
+    text += '__________<br>'
     refund = context.bot_data.get('settings', {}).get('REFUND_INFO', '')
     text += refund + '<br><br>'
     text += ('Задать вопросы можно в сообщениях группы<br>'
@@ -1010,8 +1024,8 @@ async def send_approve_reject_message_to_admin_in_webhook(
     reserve_user_data = user_data.get('reserve_user_data', {}) if user_data else {}
 
     is_website = not message_id or int(message_id) == 0
-    text = f'#Бронирование #Сайт<br>' if is_website else f'#Бронирование<br>'
-    text += f'Платеж успешно обработан<br>'
+    text = '#Бронирование #Сайт<br>' if is_website else '#Бронирование<br>'
+    text += 'Платеж успешно обработан<br>'
 
     booking_details = await get_booking_admin_text(context, ticket_ids, user, user_data)
     text += booking_details + '<br><br>'
@@ -1056,7 +1070,7 @@ async def send_approve_reject_message_to_admin_in_webhook(
 
 async def get_booking_admin_text(
         context: ContextTypes.DEFAULT_TYPE,
-        ticket_ids: List[int],
+        ticket_ids: list[int],
         user,
         user_data: dict,
         full_name: str | None = None,
@@ -1124,7 +1138,7 @@ async def get_booking_admin_text(
                                  f'{chose_base_ticket.name} '
                                  f'{int(ticket.price)}руб\n')
             user_data['common_data']['text_for_notification_massage'] = text_notification
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             sub_hl_logger.error(f"Failed to restore text_for_notification_massage in get_booking_admin_text: {e}")
     else:
         reserve_user_data = user_data['reserve_user_data']
@@ -1157,7 +1171,8 @@ async def get_booking_admin_text(
         text += f'Применен промокод: <code>{promo_code}</code><br><br>'
 
     adult_name = reserve_user_data.get('client_data', {}).get('name_adult', 'Не указано')
-    text += '<br>'.join([
+    # Keep join's existing type check; an f-string would stringify invalid values.
+    text += '<br>'.join([  # noqa: FLY002
         adult_name,
         original_child_text,
     ])

@@ -3,35 +3,41 @@ from __future__ import annotations
 import logging
 
 from sulguk import transform_html
-from telegram import Update, InlineKeyboardMarkup
+from telegram import InlineKeyboardMarkup, Update
 from telegram.ext import (
-    ConversationHandler, CommandHandler, ContextTypes, MessageHandler,
     CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    ConversationHandler,
+    MessageHandler,
 )
 
-from db import db_postgres
-from handlers import reserve_hl, reserve_admin_hl, migration_admin_hl
-from handlers.reserve_admin_hl import execute_ticket_migration
 from conv_hl import (
-    handlers_event_selection, handlers_client_data_selection,
-    cancel_callback_handler, back_callback_handler,
-    F_text_and_no_command, common_fallbacks
+    F_text_and_no_command,
+    build_conversation_handler,
+    back_callback_handler,
+    cancel_callback_handler,
+    common_fallbacks,
+    handlers_client_data_selection,
+    handlers_event_selection,
 )
+from db import db_postgres
+from handlers import migration_admin_hl, reserve_admin_hl, reserve_hl
+from handlers.reserve_admin_hl import execute_ticket_migration
+from settings.settings import COMMAND_DICT
 from utilities.utl_func import clean_context_on_end_handler
 from utilities.utl_kbd import add_btn_back_and_cancel
 from utilities.utl_ticket import (
-    get_ticket_and_price,
-    parse_and_create_custom_ticket,
     apply_custom_ticket_to_reserve,
+    parse_and_create_custom_ticket,
 )
-from settings.settings import COMMAND_DICT
 
 migration_admin_conv_logger = logging.getLogger('bot.migration_admin_conv')
 
 
 async def handle_custom_migration_params(
         update: Update,
-        context: 'ContextTypes.DEFAULT_TYPE'
+        context: ContextTypes.DEFAULT_TYPE
 ):
     """Обработка индивидуального переноса: админ вводит дети взрослые стоимость."""
     text_input = update.effective_message.text.strip()
@@ -73,7 +79,8 @@ async def handle_custom_migration_params(
 
     reserve_user_data = context.user_data['reserve_user_data']
     reserve_user_data['ticket_ids'] = [new_ticket_id]
-    await update.effective_chat.send_message(text='Билет успешно перенесен.')
+    if context.user_data.get('command') != 'tickets_admin:migration':
+        await update.effective_chat.send_message(text='Билет успешно перенесен.')
     await clean_context_on_end_handler(migration_admin_conv_logger, context)
     return ConversationHandler.END
 
@@ -111,13 +118,13 @@ states = {
     ],
 }
 
-for key in handlers_event_selection.keys():
+for key in handlers_event_selection:
     states[key] = handlers_event_selection[key]
-for key in handlers_client_data_selection.keys():
+for key in handlers_client_data_selection:
     states[key] = handlers_client_data_selection[key]
 
 
-migration_admin_conv_hl = ConversationHandler(
+migration_admin_conv_hl = build_conversation_handler(
     entry_points=[
         CommandHandler(COMMAND_DICT['MIGRATION_ADMIN'][0],
                        migration_admin_hl.enter_ticket_id),

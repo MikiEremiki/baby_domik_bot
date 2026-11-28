@@ -3,6 +3,7 @@ from .common_conv_hl import (
     cancel_callback_handler,
     back_callback_handler,
     common_fallbacks,
+    build_conversation_handler,
     handlers_event_selection,
     handlers_client_data_selection,
 )
@@ -24,6 +25,7 @@ __all__ = [
     'back_callback_handler',
     'birthday_conv_hl',
     'birthday_paid_conv_hl',
+    'build_conversation_handler',
     'cancel_callback_handler',
     'common_fallbacks',
     'handlers_client_data_selection',

@@ -1,9 +1,9 @@
 from telegram.ext import (
-    ConversationHandler, CommandHandler, CallbackQueryHandler, MessageHandler,
+    CommandHandler, CallbackQueryHandler, MessageHandler,
 )
 
 from conv_hl import (
-    F_text_and_no_command, cancel_callback_handler,
+    build_conversation_handler, F_text_and_no_command, cancel_callback_handler,
     common_fallbacks,
 )
 from handlers import profile_hl
@@ -64,7 +64,7 @@ states = {
     ],
 }
 
-profile_conv_hl = ConversationHandler(
+profile_conv_hl = build_conversation_handler(
     entry_points=[
         CommandHandler('profile', profile_hl.start_profile),
     ],

@@ -1,13 +1,15 @@
 from telegram.ext import (
-    CommandHandler, CallbackQueryHandler, ConversationHandler, MessageHandler,
+    CommandHandler, CallbackQueryHandler, MessageHandler,
     filters,
 )
 
 from handlers import afisha_hl
-from conv_hl import cancel_callback_handler, common_fallbacks
+from conv_hl import (
+    build_conversation_handler, cancel_callback_handler, common_fallbacks,
+)
 from settings.settings import COMMAND_DICT
 
-afisha_conv_hl = ConversationHandler(
+afisha_conv_hl = build_conversation_handler(
     entry_points=[
         CommandHandler(COMMAND_DICT['AFISHA'][0], afisha_hl.load_afisha),
     ],
