@@ -2,7 +2,7 @@ from unittest.mock import AsyncMock, MagicMock
 import asyncio
 
 from handlers.common_hl import validate_phone_or_request
-from handlers import reserve_hl
+from handlers import reserve_hl, reserve_admin_hl
 from handlers.reserve.choice import choice_mode
 from handlers.reserve.input import get_phone, _update_children as input_update_children
 from handlers.reserve.common import _update_children, send_msg_get_child
@@ -47,6 +47,51 @@ def test_reserve_hl_reexports_input_and_payment_handlers():
     assert reserve_hl.get_phone is get_phone
     assert reserve_hl.show_reservation_summary is show_reservation_summary
     assert input_update_children is _update_children
+
+
+def test_admin_reserve_event_selection_saves_event_text(monkeypatch):
+    async def run():
+        message = MagicMock()
+        message.edit_text = AsyncMock()
+        update = MagicMock()
+        update.effective_chat.id = 123
+        update.effective_chat.send_message = AsyncMock(return_value=message)
+        update.effective_message.text = '456'
+
+        schedule_event = MagicMock(
+            id=456, qty_adult_free_seat=2, qty_child_free_seat=3)
+        theater_event = MagicMock(id=789)
+        monkeypatch.setattr(
+            reserve_admin_hl, 'get_schedule_theater_base_tickets',
+            AsyncMock(return_value=([], schedule_event, theater_event, None)))
+        monkeypatch.setattr(
+            reserve_admin_hl, 'create_str_info_by_schedule_event_id',
+            AsyncMock(return_value='Информация о событии'))
+        monkeypatch.setattr(
+            reserve_admin_hl, 'create_kbd_and_text_tickets_for_choice',
+            AsyncMock(return_value=([], 'Текст выбора')))
+        monkeypatch.setattr(
+            reserve_admin_hl, 'create_replay_markup',
+            AsyncMock(return_value=MagicMock()))
+        monkeypatch.setattr(
+            reserve_admin_hl, 'transform_html',
+            lambda text: MagicMock(text=text, entities=[]))
+
+        context = MagicMock()
+        context.bot.delete_message = AsyncMock()
+        context.user_data = {
+            'message': 1,
+            'postfix_for_cancel': 'reserve_admin',
+            'reserve_user_data': {},
+        }
+
+        state = await reserve_admin_hl.choice_option_of_reserve(update, context)
+
+        assert state == 'TICKET'
+        assert context.user_data['reserve_user_data']['text_select_event'] == (
+            'Информация о событии')
+
+    asyncio.run(run())
 
 
 def test_update_children_modes(monkeypatch):

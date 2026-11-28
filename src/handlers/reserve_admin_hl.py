@@ -345,6 +345,7 @@ async def choice_option_of_reserve(
     reserve_user_data = context.user_data['reserve_user_data']
     reserve_user_data['choose_schedule_event_id'] = schedule_event.id
     reserve_user_data['choose_theater_event_id'] = theater_event.id
+    reserve_user_data['text_select_event'] = text_select_event
 
     context.user_data['STATE'] = state
     return state
