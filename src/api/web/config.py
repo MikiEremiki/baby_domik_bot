@@ -1,7 +1,7 @@
 import os
 import pytz
 from fastapi.templating import Jinja2Templates
-from faststream.nats.fastapi import NatsBroker
+from faststream.nats import NatsBroker
 from yookassa import Configuration
 from db.database import create_sessionmaker_and_engine
 from api.web.site_content import SITE

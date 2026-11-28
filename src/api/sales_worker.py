@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from datetime import timedelta
 from typing import Any, Dict, List
 
 import pytz
@@ -215,7 +216,10 @@ async def handle_sales_task(data: Dict[str, Any], logger: Logger):
                                                 last_error=str(e))
                     total_blocked += 1
                 except RetryAfter as e:
-                    await asyncio.sleep(float(getattr(e, 'retry_after', 1)))
+                    retry_after = getattr(e, 'retry_after', 1)
+                    if isinstance(retry_after, timedelta):
+                        retry_after = retry_after.total_seconds()
+                    await asyncio.sleep(float(retry_after))
                     # simple retry once
                     try:
                         await _send_to_chat(

@@ -109,6 +109,9 @@ class TestAutoSendingTick:
 
         mock_session = AsyncMock()
         mock_session.close = AsyncMock()
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = []
+        mock_session.execute = AsyncMock(return_value=mock_result)
 
         with patch('schedule.auto_sending.open_session', return_value=mock_session), \
              patch('schedule.auto_sending.db_postgres.get_all_active_auto_sendings',

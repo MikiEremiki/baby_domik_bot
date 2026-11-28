@@ -20,6 +20,7 @@ dev = [
     "ruff>=0.17.1",
     "pytest",
     "pytest-asyncio",
+    "httpx2",
 ]
 
 bot = [
@@ -39,6 +40,7 @@ bot = [
     "uvicorn",
     "sulguk",
     "fastapi",
+    "starlette>=1.7.0",
     "faststream",
     "itsdangerous",
     "jinja2",
@@ -49,6 +51,7 @@ bot = [
 fastapi = [
     "uvicorn",
     "fastapi",
+    "starlette>=1.7.0",
     "faststream",
     "pydantic",
     "jinja2",
@@ -87,3 +90,4 @@ migration = [
 pythonpath = ["src"]
 testpaths = ["test"]
 norecursedirs = ["certbot", ".git", ".idea", ".junie"]
+asyncio_default_fixture_loop_scope = "function"
