@@ -15,9 +15,10 @@ Covers:
 - _migrate_ticket_db sub-function
 - execute_ticket_migration with send_status callback
 """
-from unittest.mock import AsyncMock, MagicMock, patch
-
 import asyncio
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 from db.models import Ticket
 from utilities.utl_text import check_phone_number
@@ -42,6 +43,7 @@ def test_check_phone_number_invalid():
 def test_create_ticket_passes_phone(monkeypatch):
     """db_postgres.create_ticket passes phone param to Ticket constructor."""
     import asyncio
+
     from db import db_postgres
 
     async def _run():
@@ -81,6 +83,7 @@ def test_create_ticket_passes_phone(monkeypatch):
 def test_create_ticket_without_phone_defaults_none(monkeypatch):
     """db_postgres.create_ticket without phone passes None."""
     import asyncio
+
     from db import db_postgres
 
     async def _run():
@@ -119,12 +122,11 @@ def test_create_ticket_without_phone_defaults_none(monkeypatch):
 def test_create_booking_ticket_stores_phone(monkeypatch):
     """db_postgres.create_booking_ticket stores phone in Ticket.phone."""
     import asyncio
+
     from db import db_postgres
 
     async def _run():
         captured_ticket_kwargs = {}
-        added_objects = []
-
         fake_session = AsyncMock()
         fake_session.add = MagicMock()
         fake_session.flush = AsyncMock()
@@ -175,6 +177,7 @@ def test_create_booking_ticket_stores_phone(monkeypatch):
 def test_create_transferred_ticket_inherits_phone(monkeypatch):
     """db_postgres.create_transferred_ticket copies phone from original ticket."""
     import asyncio
+
     from db import db_postgres
 
     async def _run():
@@ -222,6 +225,7 @@ def test_create_transferred_ticket_inherits_phone(monkeypatch):
 def test_create_transferred_ticket_inherits_none_phone(monkeypatch):
     """db_postgres.create_transferred_ticket copies None phone when original has no phone."""
     import asyncio
+
     from db import db_postgres
 
     async def _run():
@@ -269,6 +273,7 @@ def test_create_transferred_ticket_inherits_none_phone(monkeypatch):
 def test_create_ticket_auto_commit_false_flushes(monkeypatch):
     """db_postgres.create_ticket with auto_commit=False calls flush, not commit."""
     import asyncio
+
     from db import db_postgres
 
     async def _run():
@@ -308,6 +313,7 @@ def test_create_ticket_auto_commit_false_flushes(monkeypatch):
 def test_update_ticket_auto_commit_false_skips_commit(monkeypatch):
     """db_postgres.update_ticket with auto_commit=False skips commit."""
     import asyncio
+
     from db import db_postgres
 
     async def _run():
@@ -337,8 +343,8 @@ def test_update_ticket_auto_commit_false_skips_commit(monkeypatch):
 def test_attach_user_and_people_auto_commit_false_skips_commit(monkeypatch):
     """attach_user_and_people_to_ticket with auto_commit=False skips commit."""
     import asyncio
+
     from db import db_postgres
-    from sqlalchemy import select
 
     async def _run():
         fake_ticket = MagicMock()
@@ -375,6 +381,7 @@ def test_attach_user_and_people_auto_commit_false_skips_commit(monkeypatch):
 def test_parse_and_create_custom_ticket_valid(monkeypatch):
     """parse_and_create_custom_ticket returns ticket on valid input."""
     import asyncio
+
     from utilities.utl_ticket import parse_and_create_custom_ticket
 
     async def _run():
@@ -398,7 +405,7 @@ def test_parse_and_create_custom_ticket_valid(monkeypatch):
         )
         return ticket, error, fake_session
 
-    ticket, error, session = asyncio.new_event_loop().run_until_complete(_run())
+    ticket, error, _session = asyncio.new_event_loop().run_until_complete(_run())
     assert ticket is not None
     assert error is None
     assert ticket.base_ticket_id == 999
@@ -407,6 +414,7 @@ def test_parse_and_create_custom_ticket_valid(monkeypatch):
 def test_parse_and_create_custom_ticket_invalid_format(monkeypatch):
     """parse_and_create_custom_ticket returns error on bad input."""
     import asyncio
+
     from utilities.utl_ticket import parse_and_create_custom_ticket
 
     async def _run():
@@ -455,6 +463,7 @@ def test_apply_custom_ticket_to_reserve(monkeypatch):
 def test_migrate_ticket_db_logic(monkeypatch):
     """DB migration logic: update_ticket + create_transferred + attach + commit."""
     import asyncio
+
     from db import db_postgres
     from db.enum import TicketStatus
 
@@ -530,6 +539,7 @@ def test_migrate_ticket_db_logic(monkeypatch):
 def test_migrate_ticket_db_rollback_on_error(monkeypatch):
     """DB migration rollback: session.rollback() on exception."""
     import asyncio
+
     from db import db_postgres
     from db.enum import TicketStatus
 
@@ -621,9 +631,10 @@ def test_create_tickets_reads_phone_from_client_data(monkeypatch):
     This is the critical path: phone must come from client_data, not buyer_phone key.
     """
     import asyncio
+
     from db import db_postgres
-    from utilities.utl_ticket import create_tickets
     from db.enum import TicketSource
+    from utilities.utl_ticket import create_tickets
 
     async def _run():
         captured_ticket_kwargs = []
@@ -662,7 +673,7 @@ def test_create_tickets_reads_phone_from_client_data(monkeypatch):
         ticket_ids = await create_tickets(fake_context, 'CREATED')
         return ticket_ids, captured_ticket_kwargs
 
-    ticket_ids, kwargs_list = asyncio.new_event_loop().run_until_complete(_run())
+    _ticket_ids, kwargs_list = asyncio.new_event_loop().run_until_complete(_run())
     assert len(kwargs_list) == 1
     assert kwargs_list[0]['phone'] == 9123456789
     assert kwargs_list[0]['source'] == TicketSource.BOT
@@ -671,6 +682,7 @@ def test_create_tickets_reads_phone_from_client_data(monkeypatch):
 def test_create_tickets_without_client_data_phone_defaults_none(monkeypatch):
     """create_tickets() handles missing client_data gracefully — phone is None."""
     import asyncio
+
     from db import db_postgres
     from utilities.utl_ticket import create_tickets
 
@@ -707,14 +719,238 @@ def test_create_tickets_without_client_data_phone_defaults_none(monkeypatch):
         ticket_ids = await create_tickets(fake_context, 'CREATED')
         return ticket_ids, captured_ticket_kwargs
 
-    ticket_ids, kwargs_list = asyncio.new_event_loop().run_until_complete(_run())
+    _ticket_ids, kwargs_list = asyncio.new_event_loop().run_until_complete(_run())
     assert len(kwargs_list) == 1
     assert kwargs_list[0]['phone'] is None
+
+
+def test_execute_ticket_migration_syncs_sheets_only_after_commit(monkeypatch):
+    from db import db_postgres
+    from db.enum import TicketStatus
+    from handlers import reserve_admin_hl
+
+    async def _run():
+        calls = []
+        session = MagicMock()
+        session.commit = AsyncMock(side_effect=lambda: calls.append('commit'))
+        session.rollback = AsyncMock()
+
+        async def update_ticket(*args, **kwargs):
+            calls.append('update')
+
+        async def create_transferred_ticket(*args, **kwargs):
+            calls.append('create')
+            return MagicMock(id=42)
+
+        async def attach_user_and_people(*args, **kwargs):
+            calls.append('attach')
+
+        async def sync_sheets(*args, **kwargs):
+            calls.append('sheets')
+            return 42
+
+        monkeypatch.setattr(db_postgres, 'update_ticket', update_ticket)
+        monkeypatch.setattr(
+            db_postgres, 'create_transferred_ticket', create_transferred_ticket)
+        monkeypatch.setattr(
+            db_postgres, 'attach_user_and_people_to_ticket', attach_user_and_people)
+        monkeypatch.setattr(
+            reserve_admin_hl, '_sync_gspread_migration', sync_sheets)
+
+        update = MagicMock()
+        update.effective_user.id = 7
+        context = MagicMock()
+        context.session = session
+        context.user_data = {'command': 'migration_admin'}
+        original_ticket = MagicMock(
+            id=10, people=[MagicMock(id=3)], status=TicketStatus.CREATED)
+
+        result = await reserve_admin_hl.execute_ticket_migration(
+            update, context, original_ticket, 5, 1000,
+            reserve_user_data={'choose_schedule_event_id': 9},
+        )
+
+        assert result == 42
+        assert calls == ['update', 'create', 'attach', 'commit', 'sheets']
+
+    asyncio.run(_run())
+
+
+def test_uncertain_commit_requires_manual_review_without_sheets_sync(monkeypatch):
+    from db import db_postgres
+    from db.enum import TicketStatus
+    from handlers import reserve_admin_hl
+
+    async def _run():
+        session = MagicMock()
+        session.commit = AsyncMock(side_effect=RuntimeError('connection lost'))
+        session.rollback = AsyncMock()
+
+        async def update_ticket(*args, **kwargs):
+            return None
+
+        async def create_transferred_ticket(*args, **kwargs):
+            return MagicMock(id=42)
+
+        async def attach_user_and_people(*args, **kwargs):
+            return None
+
+        monkeypatch.setattr(db_postgres, 'update_ticket', update_ticket)
+        monkeypatch.setattr(
+            db_postgres, 'create_transferred_ticket', create_transferred_ticket)
+        monkeypatch.setattr(
+            db_postgres, 'attach_user_and_people_to_ticket', attach_user_and_people)
+        sync_sheets = AsyncMock()
+        monkeypatch.setattr(
+            reserve_admin_hl, '_sync_gspread_migration', sync_sheets)
+
+        update = MagicMock()
+        update.effective_user.id = 7
+        context = MagicMock()
+        context.session = session
+        context.user_data = {
+            'command': 'tickets_admin:migration',
+            'tickets_admin': {'ticket_id': 10},
+        }
+        context.config.bot.developer_chat_id = 123
+        context.bot.send_message = AsyncMock()
+        send_status = AsyncMock()
+        original_ticket = MagicMock(
+            id=10, people=[MagicMock(id=3)], status=TicketStatus.CREATED)
+
+        result = await reserve_admin_hl.execute_ticket_migration(
+            update, context, original_ticket, 5, 1000,
+            reserve_user_data={'choose_schedule_event_id': 9},
+            send_status=send_status,
+        )
+
+        assert result is None
+        assert context.user_data['tickets_admin']['transfer_result_uncertain'] is True
+        assert context.user_data['tickets_admin']['transfer_candidate_ticket_id'] == 42
+        session.commit.assert_awaited_once()
+        session.rollback.assert_awaited_once()
+        sync_sheets.assert_not_awaited()
+        send_status.assert_not_awaited()
+
+    asyncio.run(_run())
+
+
+def test_execute_ticket_migration_saves_id_before_post_commit_failure(monkeypatch):
+    from handlers import reserve_admin_hl
+
+    async def _run():
+        new_ticket = MagicMock(id=42)
+        monkeypatch.setattr(
+            reserve_admin_hl, '_migrate_ticket_db',
+            AsyncMock(return_value=new_ticket),
+        )
+        monkeypatch.setattr(
+            reserve_admin_hl, '_sync_gspread_migration',
+            AsyncMock(side_effect=RuntimeError('Google Sheets unavailable')),
+        )
+
+        update = MagicMock()
+        update.effective_user.id = 7
+        original_ticket = MagicMock(id=10, status=None)
+        reserve_user_data = {'choose_schedule_event_id': 9}
+        context = MagicMock()
+        context.user_data = {
+            'command': 'tickets_admin:migration',
+            'tickets_admin': {'ticket_id': 10},
+        }
+
+        with pytest.raises(RuntimeError, match='Google Sheets unavailable'):
+            await reserve_admin_hl.execute_ticket_migration(
+                update, context, original_ticket, 5, 1000,
+                reserve_user_data=reserve_user_data,
+            )
+
+        assert reserve_user_data['ticket_ids'] == [42]
+        assert context.user_data['tickets_admin']['transfer_result_ticket_id'] == 42
+
+    asyncio.run(_run())
+
+
+def test_migrate_ticket_db_commits_once(monkeypatch):
+    from db import db_postgres
+    from handlers import reserve_admin_hl
+
+    async def _run():
+        calls = []
+        new_ticket = MagicMock(id=42)
+        original_ticket = MagicMock(id=10, people=[MagicMock(id=3)])
+        session = MagicMock()
+        session.commit = AsyncMock(side_effect=lambda: calls.append('commit'))
+        session.rollback = AsyncMock()
+
+        async def update_ticket(*args, **kwargs):
+            calls.append('update')
+
+        async def create_transferred_ticket(*args, **kwargs):
+            calls.append('create')
+            return new_ticket
+
+        async def attach_user_and_people(*args, **kwargs):
+            calls.append('attach')
+
+        monkeypatch.setattr(db_postgres, 'update_ticket', update_ticket)
+        monkeypatch.setattr(
+            db_postgres, 'create_transferred_ticket', create_transferred_ticket)
+        monkeypatch.setattr(
+            db_postgres, 'attach_user_and_people_to_ticket', attach_user_and_people)
+
+        result = await reserve_admin_hl._migrate_ticket_db(
+            session, original_ticket, 5, 1000, 9, 7)
+
+        assert result is new_ticket
+        assert calls == ['update', 'create', 'attach', 'commit']
+        session.commit.assert_awaited_once()
+        session.rollback.assert_not_awaited()
+
+    asyncio.run(_run())
+
+
+def test_execute_ticket_migration_rolls_back_without_sheets_sync(monkeypatch):
+    from db import db_postgres
+    from handlers import reserve_admin_hl
+
+    async def _run():
+        session = MagicMock()
+        session.rollback = AsyncMock()
+
+        async def failing_update(*args, **kwargs):
+            raise RuntimeError('database update failed')
+
+        monkeypatch.setattr(db_postgres, 'update_ticket', failing_update)
+        sync_sheets = AsyncMock()
+        monkeypatch.setattr(
+            reserve_admin_hl, '_sync_gspread_migration', sync_sheets)
+
+        update = MagicMock()
+        update.effective_user.id = 7
+        update.effective_chat.send_message = AsyncMock()
+        context = MagicMock()
+        context.session = session
+        context.user_data = {'command': 'migration_admin'}
+        context.config.bot.developer_chat_id = 123
+        context.bot.send_message = AsyncMock()
+
+        result = await reserve_admin_hl.execute_ticket_migration(
+            update, context, MagicMock(id=10, status=None), 5, 1000,
+            reserve_user_data={'choose_schedule_event_id': 9},
+        )
+
+        assert result is None
+        session.rollback.assert_awaited_once()
+        sync_sheets.assert_not_awaited()
+
+    asyncio.run(_run())
 
 
 def test_create_tickets_with_empty_client_data(monkeypatch):
     """create_tickets() handles empty client_data dict — phone is None."""
     import asyncio
+
     from db import db_postgres
     from utilities.utl_ticket import create_tickets
 
@@ -751,7 +987,7 @@ def test_create_tickets_with_empty_client_data(monkeypatch):
         ticket_ids = await create_tickets(fake_context, 'CREATED')
         return ticket_ids, captured_ticket_kwargs
 
-    ticket_ids, kwargs_list = asyncio.new_event_loop().run_until_complete(_run())
+    _ticket_ids, kwargs_list = asyncio.new_event_loop().run_until_complete(_run())
     assert len(kwargs_list) == 1
     assert kwargs_list[0]['phone'] is None
 
@@ -759,6 +995,7 @@ def test_create_tickets_with_empty_client_data(monkeypatch):
 def test_create_tickets_with_invalid_phone_string(monkeypatch):
     """create_tickets() handles non-numeric phone in client_data — phone is None (try/except)."""
     import asyncio
+
     from db import db_postgres
     from utilities.utl_ticket import create_tickets
 
@@ -800,6 +1037,6 @@ def test_create_tickets_with_invalid_phone_string(monkeypatch):
         ticket_ids = await create_tickets(fake_context, 'CREATED')
         return ticket_ids, captured_ticket_kwargs
 
-    ticket_ids, kwargs_list = asyncio.new_event_loop().run_until_complete(_run())
+    _ticket_ids, kwargs_list = asyncio.new_event_loop().run_until_complete(_run())
     assert len(kwargs_list) == 1
     assert kwargs_list[0]['phone'] is None

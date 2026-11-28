@@ -3,41 +3,48 @@ from __future__ import annotations
 import logging
 
 from sulguk import transform_html
-from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction
 from telegram.ext import ContextTypes, ConversationHandler
 
 from api.googlesheets import write_client_reserve
 from api.gspread_pub import publish_write_client_reserve
 from db import db_postgres
-from db.models import Ticket
-from db.enum import TicketStatus
-from db.db_googlesheets import increase_free_seat, decrease_free_seat
+from db.db_googlesheets import decrease_free_seat, increase_free_seat
 from db.db_postgres import get_schedule_theater_base_tickets
+from db.enum import TicketStatus
+from db.models import Ticket
 from handlers import init_conv_hl_dialog
-from handlers.sub_hl import processing_successful_payment
-from utilities.utl_googlesheets import update_ticket_db_and_gspread
-from utilities.utl_func import (
-    set_back_context,
-    create_str_info_by_schedule_event_id,
-    clean_context_on_end_handler,
-)
-from utilities.utl_kbd import (
-    create_kbd_and_text_tickets_for_choice, create_replay_markup,
-    remove_intent_id, add_btn_back_and_cancel,
-)
 from handlers.reserve_common_hl import (
-    send_email_step,
-    handle_email_input,
     handle_email_confirm_callback,
+    handle_email_input,
+    send_email_step,
+)
+from handlers.sub_hl import processing_successful_payment
+from utilities.utl_func import (
+    clean_context_on_end_handler,
+    create_str_info_by_schedule_event_id,
+    set_back_context,
+)
+from utilities.utl_googlesheets import update_ticket_db_and_gspread
+from utilities.utl_kbd import (
+    add_btn_back_and_cancel,
+    create_kbd_and_text_tickets_for_choice,
+    create_replay_markup,
+    remove_intent_id,
 )
 from utilities.utl_ticket import (
+    apply_custom_ticket_to_reserve,
     get_ticket_and_price,
     parse_and_create_custom_ticket,
-    apply_custom_ticket_to_reserve,
 )
 
 reserve_admin_hl_logger = logging.getLogger('bot.reserve_admin_hl')
+
+
+class _TicketMigrationCommitError(Exception):
+    def __init__(self, ticket_id: int):
+        self.ticket_id = ticket_id
 
 
 async def _migrate_ticket_db(
@@ -74,18 +81,33 @@ async def _migrate_ticket_db(
             people_ids,
             auto_commit=False,
         )
-
-        await session.commit()
-        return new_ticket
     except Exception:
-        await session.rollback()
         reserve_admin_hl_logger.exception("DB transaction rollback during ticket migration")
+        try:
+            await session.rollback()
+        except Exception:
+            reserve_admin_hl_logger.exception(
+                "Failed to rollback ticket migration transaction")
         return None
+
+    try:
+        await session.commit()
+    except Exception as error:
+        reserve_admin_hl_logger.exception(
+            "Could not confirm DB commit during ticket migration")
+        try:
+            await session.rollback()
+        except Exception:
+            reserve_admin_hl_logger.exception(
+                "Failed to rollback after uncertain ticket migration commit")
+        raise _TicketMigrationCommitError(new_ticket.id) from error
+
+    return new_ticket
 
 
 async def _sync_gspread_migration(
         update: Update,
-        context: 'ContextTypes.DEFAULT_TYPE',
+        context: ContextTypes.DEFAULT_TYPE,
         original_ticket,
         new_ticket,
         base_ticket_id: int,
@@ -132,9 +154,9 @@ async def _sync_gspread_migration(
             base_ticket_dto,
             ticket_status_value
         )
-    except Exception as e:
+    except Exception:
         reserve_admin_hl_logger.exception(
-            f'Failed to publish gspread task, fallback to direct call: {e}')
+            'Failed to publish gspread task, fallback to direct call')
         res = await write_client_reserve(sheet_id_domik,
                                          reserve_user_data,
                                          chat_id,
@@ -164,7 +186,7 @@ async def _sync_gspread_migration(
 
 async def execute_ticket_migration(
         update: Update,
-        context: 'ContextTypes.DEFAULT_TYPE',
+        context: ContextTypes.DEFAULT_TYPE,
         original_ticket,
         base_ticket_id: int,
         price: int,
@@ -190,14 +212,43 @@ async def execute_ticket_migration(
         return None
 
     # Single DB transaction
-    new_ticket = await _migrate_ticket_db(
-        context.session,
-        original_ticket,
-        base_ticket_id,
-        price,
-        reserve_user_data.get('choose_schedule_event_id'),
-        update.effective_user.id,
-    )
+    try:
+        new_ticket = await _migrate_ticket_db(
+            context.session,
+            original_ticket,
+            base_ticket_id,
+            price,
+            reserve_user_data.get('choose_schedule_event_id'),
+            update.effective_user.id,
+        )
+    except _TicketMigrationCommitError as error:
+        command = context.user_data.get('command')
+        if command == 'tickets_admin:migration':
+            tickets_admin_data = context.user_data.setdefault('tickets_admin', {})
+            tickets_admin_data['transfer_result_uncertain'] = True
+            tickets_admin_data['transfer_candidate_ticket_id'] = error.ticket_id
+
+        text = (
+            'Не удалось подтвердить результат commit переноса. '
+            f'Возможный ID нового билета: {error.ticket_id}. '
+            'Не повторяйте перенос; требуется ручная проверка.'
+        )
+        try:
+            await context.bot.send_message(
+                chat_id=context.config.bot.developer_chat_id,
+                text=text,
+            )
+        except Exception:
+            reserve_admin_hl_logger.exception(
+                'Failed to notify developer about an uncertain ticket migration')
+        if command != 'tickets_admin:migration':
+            try:
+                await send_status(text)
+            except Exception:
+                reserve_admin_hl_logger.exception(
+                    'Failed to report an uncertain ticket migration to admin')
+        return None
+
     if new_ticket is None:
         text = 'Транзакция БД откатилась, выполните откат в Google Sheets вручную'
         await context.bot.send_message(
@@ -206,6 +257,11 @@ async def execute_ticket_migration(
         )
         await send_status('Ошибка переноса билета. Обратитесь к разработчику.')
         return None
+
+    if context.user_data.get('command') == 'tickets_admin:migration':
+        reserve_user_data['ticket_ids'] = [new_ticket.id]
+        context.user_data.setdefault('tickets_admin', {})[
+            'transfer_result_ticket_id'] = new_ticket.id
 
     # Google Sheets sync
     schedule_event_id = reserve_user_data.get('choose_schedule_event_id')
@@ -217,7 +273,7 @@ async def execute_ticket_migration(
 
 async def event_selection_option(
         update: Update,
-        context: 'ContextTypes.DEFAULT_TYPE'
+        context: ContextTypes.DEFAULT_TYPE
 ):
     await init_conv_hl_dialog(update, context)
 
@@ -255,7 +311,7 @@ async def event_selection_option(
     return state
 
 
-async def enter_event_id(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
+async def enter_event_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     state = context.user_data['STATE']
 
@@ -291,7 +347,7 @@ async def enter_event_id(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
 
 async def choice_option_of_reserve(
         update: Update,
-        context: 'ContextTypes.DEFAULT_TYPE'
+        context: ContextTypes.DEFAULT_TYPE
 ):
     await context.bot.delete_message(
         update.effective_chat.id,
@@ -309,7 +365,7 @@ async def choice_option_of_reserve(
         base_tickets,
         schedule_event,
         theater_event,
-        type_event
+        _
     ) = await get_schedule_theater_base_tickets(context, choice_event_id)
 
     text_select_event = await create_str_info_by_schedule_event_id(
@@ -353,7 +409,7 @@ async def choice_option_of_reserve(
 
 async def start_forma_info(
         update: Update,
-        context: 'ContextTypes.DEFAULT_TYPE'
+        context: ContextTypes.DEFAULT_TYPE
 ):
     query = update.callback_query
     await query.answer()
@@ -420,9 +476,15 @@ async def start_forma_info(
         else:
             reserve_user_data = context.user_data['reserve_user_data']
             reserve_user_data['ticket_ids'] = [new_ticket_id]
-            await processing_successful_payment(update, context)
-            text = 'Билет успешно перенесен.'
-            await query.edit_message_text(text)
+            is_tickets_admin_transfer = (
+                context.user_data.get('command') == 'tickets_admin:migration')
+            await processing_successful_payment(
+                update, context,
+                edit_success_message=not is_tickets_admin_transfer,
+            )
+            if not is_tickets_admin_transfer:
+                text = 'Билет успешно перенесен.'
+                await query.edit_message_text(text)
             state = ConversationHandler.END
     else:
         # Prompt for buyer email first
@@ -435,7 +497,7 @@ async def start_forma_info(
 
 async def handle_custom_ticket_params(
         update: Update,
-        context: 'ContextTypes.DEFAULT_TYPE'
+        context: ContextTypes.DEFAULT_TYPE
 ):
     text_input = update.effective_message.text.strip()
     custom_ticket, error_text = await parse_and_create_custom_ticket(context, text_input)
@@ -468,12 +530,12 @@ async def handle_custom_ticket_params(
 
 async def get_email_admin(
         update: Update,
-        context: 'ContextTypes.DEFAULT_TYPE'
+        context: ContextTypes.DEFAULT_TYPE
 ):
     """Admin reservation: collect buyer email before proceeding to FORMA."""
     return await handle_email_input(update, context, postfix_for_back='TICKET')
 
 
-async def email_confirm(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
+async def email_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Admin reservation: confirm pre-filled email from admin profile."""
     return await handle_email_confirm_callback(update, context, postfix_for_back='TICKET')

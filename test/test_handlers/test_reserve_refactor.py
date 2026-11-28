@@ -2,10 +2,14 @@ from unittest.mock import AsyncMock, MagicMock
 import asyncio
 from datetime import datetime, timezone
 
+import pytest
 from telegram import (
     Bot, CallbackQuery, Chat, Message, MessageEntity, Update, User,
 )
-from telegram.ext import CommandHandler, ConversationHandler, MessageHandler
+from telegram.ext import (
+    CallbackQueryHandler, CommandHandler, ConversationHandler, MessageHandler,
+)
+from telegram.warnings import PTBUserWarning
 
 from conv_hl.reserve_conv_hl import (
     _handle_email_confirmation,
@@ -170,11 +174,31 @@ def test_active_reserve_can_switch_to_admin_and_route_email(monkeypatch):
             else:
                 entry_points.append(handler)
 
-        conversation = ConversationHandler(
-            entry_points=entry_points,
-            states=states,
-            fallbacks=reserve_conv_hl.fallbacks,
-            allow_reentry=reserve_conv_hl.allow_reentry,
+        with pytest.warns(
+            PTBUserWarning,
+            match=r"If 'per_message=False', 'CallbackQueryHandler'",
+        ):
+            conversation = ConversationHandler(
+                entry_points=entry_points,
+                states=states,
+                fallbacks=reserve_conv_hl.fallbacks,
+                allow_reentry=reserve_conv_hl.allow_reentry,
+                per_message=False,
+            )
+        assert conversation.per_message is False
+        assert any(
+            isinstance(handler, CallbackQueryHandler)
+            for handler in conversation.entry_points
+        )
+        assert any(
+            isinstance(handler, CallbackQueryHandler)
+            for handlers in conversation.states.values()
+            for handler in handlers
+        )
+        assert any(
+            isinstance(handler, MessageHandler)
+            for handlers in conversation.states.values()
+            for handler in handlers
         )
         application = MagicMock()
         context = MagicMock()
