@@ -23,7 +23,6 @@ from handlers.error_hl import error_handler
 from handlers.timeweb_hl import get_balance
 from conv_hl import (
     reserve_conv_hl,
-    reserve_admin_conv_hl,
     list_wait_conv_hl,
     birthday_conv_hl,
     afisha_conv_hl,
@@ -114,7 +113,6 @@ def _add_conversation_handlers(application: Application):
         profile_conv_hl,
         tickets_conv_hl,
         tickets_admin_conv_hl,
-        reserve_admin_conv_hl,
         migration_admin_conv_hl,
         afisha_conv_hl,
         event_materials_conv_hl,

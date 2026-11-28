@@ -8,7 +8,6 @@ from .common_conv_hl import (
 )
 
 from .reserve_conv_hl import reserve_conv_hl
-from .reserve_admin_conv_hl import reserve_admin_conv_hl
 from .list_wait_conv_hl import list_wait_conv_hl
 from .birthday_conv_hl import birthday_conv_hl, birthday_paid_conv_hl
 from .afisha_conv_hl import afisha_conv_hl
@@ -32,7 +31,6 @@ __all__ = [
     'list_wait_conv_hl',
     'migration_admin_conv_hl',
     'profile_conv_hl',
-    'reserve_admin_conv_hl',
     'reserve_conv_hl',
     'sales_conv_hl',
     'support_conv_hl',

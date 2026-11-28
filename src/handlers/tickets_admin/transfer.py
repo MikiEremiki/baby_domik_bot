@@ -121,9 +121,12 @@ async def cb_transfer_back(
     """Вернуться к карточке билета после переноса."""
     from .display import show_ticket_card
 
-    ticket_id = context.user_data.get('tickets_admin', {}).get('current_ticket_id')
+    tickets_admin_data = context.user_data.get('tickets_admin', {})
+    ticket_id = tickets_admin_data.get('ticket_id')
     if ticket_id is None:
-        ticket_id = context.user_data['reserve_admin_data'].get('ticket_id')
+        ticket_id = tickets_admin_data.get('current_ticket_id')
+    if ticket_id is None:
+        ticket_id = context.user_data.get('reserve_admin_data', {}).get('ticket_id')
 
     if ticket_id is not None:
         return await show_ticket_card(update, context, ticket_id, edit=False)

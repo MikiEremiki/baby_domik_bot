@@ -4,7 +4,7 @@ from telegram.ext import (
 )
 from telegram.ext.filters import Text
 
-from handlers import reserve_hl, main_hl, offer_hl, ticket_hl
+from handlers import reserve_hl, reserve_admin_hl, main_hl, offer_hl, ticket_hl
 from conv_hl import (
     handlers_event_selection, handlers_client_data_selection,
     cancel_callback_handler, back_callback_handler,
@@ -12,7 +12,42 @@ from conv_hl import (
 )
 from settings.settings import COMMAND_DICT
 
+
+async def _handle_ticket_selection(update, context):
+    if context.user_data.get('command') == 'reserve_admin':
+        return await reserve_admin_hl.start_forma_info(update, context)
+    return await ticket_hl.get_ticket(update, context)
+
+
+async def _handle_email_confirmation(update, context):
+    if context.user_data.get('command') == 'reserve_admin':
+        return await reserve_admin_hl.email_confirm(update, context)
+    return await reserve_hl.get_email(update, context)
+
+
+async def _handle_email_input(update, context):
+    if context.user_data.get('command') == 'reserve_admin':
+        return await reserve_admin_hl.get_email_admin(update, context)
+    return await reserve_hl.get_email(update, context)
+
+
+async def _handle_retry_payment(update, context):
+    if context.user_data.get('command') != 'reserve_admin':
+        return await reserve_hl.retry_payment(update, context)
+
+
 states = {
+    1: [
+        cancel_callback_handler,
+        CallbackQueryHandler(reserve_hl.choice_month, pattern='params'),
+        CallbackQueryHandler(reserve_admin_hl.enter_event_id, pattern='id'),
+    ],
+    2: [
+        cancel_callback_handler,
+        back_callback_handler,
+        MessageHandler(F_text_and_no_command,
+                       reserve_admin_hl.choice_option_of_reserve),
+    ],
     'TICKET': [
         cancel_callback_handler,
         CallbackQueryHandler(main_hl.back, pattern='^Назад-TIME'),
@@ -22,7 +57,8 @@ states = {
         CallbackQueryHandler(main_hl.back, pattern='^Назад-MONTH'),
         CallbackQueryHandler(main_hl.back, pattern='^Назад-MODE'),
         CallbackQueryHandler(main_hl.back, pattern='^Назад-REP_GROUP'),
-        CallbackQueryHandler(ticket_hl.get_ticket, pattern='^TICKET'),
+        back_callback_handler,
+        CallbackQueryHandler(_handle_ticket_selection, pattern='^TICKET'),
         CallbackQueryHandler(reserve_hl.write_list_of_waiting, pattern=r'^CHOOSING\|WAIT'),
     ],
     'OFFER': [
@@ -33,8 +69,15 @@ states = {
     'EMAIL': [
         cancel_callback_handler,
         CallbackQueryHandler(main_hl.back, pattern='^Назад-TICKET'),
-        CallbackQueryHandler(reserve_hl.get_email, pattern='email_confirm'),
-        MessageHandler(F_text_and_no_command, reserve_hl.get_email),
+        back_callback_handler,
+        CallbackQueryHandler(_handle_email_confirmation, pattern=r'.*email_confirm'),
+        MessageHandler(F_text_and_no_command, _handle_email_input),
+    ],
+    'CUSTOM_TICKET_PARAMS': [
+        cancel_callback_handler,
+        CallbackQueryHandler(main_hl.back, pattern='^Назад-TICKET'),
+        MessageHandler(F_text_and_no_command,
+                       reserve_admin_hl.handle_custom_ticket_params),
     ],
     'PAID': [
         cancel_callback_handler,
@@ -106,7 +149,7 @@ states = {
         cancel_callback_handler,
         CallbackQueryHandler(main_hl.back, pattern='^Назад-CHILDREN'),
         CallbackQueryHandler(reserve_hl.confirm_go_pay, pattern='^PAY$'),
-        CallbackQueryHandler(reserve_hl.retry_payment, pattern='^retry_payment$'),
+        CallbackQueryHandler(_handle_retry_payment, pattern='^retry_payment$'),
         CallbackQueryHandler(reserve_hl.confirm_admin_reserved, pattern='^RESERVE_WITHOUT_PAY$'),
         CallbackQueryHandler(reserve_hl.confirm_admin_without_payment, pattern='^CONFIRM_WITHOUT_PAY$'),
         CallbackQueryHandler(reserve_hl.reset_promo, pattern='^RESET_PROMO$'),
@@ -129,6 +172,8 @@ for key in handlers_client_data_selection.keys():
 reserve_conv_hl = ConversationHandler(
     entry_points=[
         CommandHandler(COMMAND_DICT['RESERVE'][0], reserve_hl.choice_mode),
+        CommandHandler(COMMAND_DICT['RESERVE_ADMIN'][0],
+                       reserve_admin_hl.event_selection_option),
         CommandHandler(COMMAND_DICT['LIST'][0], reserve_hl.choice_list_mode),
         CallbackQueryHandler(reserve_hl.processing_successful_notification, pattern='Next'),
     ],

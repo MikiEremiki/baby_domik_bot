@@ -357,12 +357,12 @@ def test_all_command_handlers_in_command_dict():
 
     # Collect commands from conv_hl entry points
     from conv_hl import (
-        reserve_conv_hl, reserve_admin_conv_hl, list_wait_conv_hl,
+        reserve_conv_hl, list_wait_conv_hl,
         afisha_conv_hl, support_conv_hl, migration_admin_conv_hl,
         sales_conv_hl, birthday_conv_hl, profile_conv_hl,
     )
     conv_handlers = [
-        reserve_conv_hl, reserve_admin_conv_hl, list_wait_conv_hl,
+        reserve_conv_hl, list_wait_conv_hl,
         afisha_conv_hl, support_conv_hl, migration_admin_conv_hl,
         sales_conv_hl, birthday_conv_hl, profile_conv_hl,
     ]
