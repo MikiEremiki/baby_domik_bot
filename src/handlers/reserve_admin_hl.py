@@ -5,6 +5,7 @@ import logging
 from sulguk import transform_html
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction
+from telegram.error import BadRequest
 from telegram.ext import ContextTypes, ConversationHandler
 
 from api.googlesheets import write_client_reserve
@@ -302,11 +303,28 @@ async def event_selection_option(
 
     reply_markup = InlineKeyboardMarkup(keyboard)
 
-    await update.effective_chat.send_message(
-        text=text,
-        reply_markup=reply_markup,
-        message_thread_id=update.effective_message.message_thread_id
-    )
+    if update.callback_query:
+        try:
+            await update.callback_query.edit_message_text(
+                text=text, reply_markup=reply_markup)
+        except BadRequest:
+            await update.effective_chat.send_message(
+                text=text,
+                reply_markup=reply_markup,
+                message_thread_id=update.effective_message.message_thread_id,
+            )
+            try:
+                await update.callback_query.edit_message_reply_markup(
+                    reply_markup=None)
+            except BadRequest:
+                reserve_admin_hl_logger.warning(
+                    'Could not remove the previous ticket menu keyboard')
+    else:
+        await update.effective_chat.send_message(
+            text=text,
+            reply_markup=reply_markup,
+            message_thread_id=update.effective_message.message_thread_id,
+        )
 
     state = 1
     await set_back_context(context, state, text, reply_markup)

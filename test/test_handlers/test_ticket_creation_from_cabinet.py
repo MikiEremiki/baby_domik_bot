@@ -2,6 +2,7 @@ import asyncio
 from importlib import import_module
 from unittest.mock import AsyncMock, MagicMock
 
+from telegram.error import BadRequest
 from telegram.ext import ConversationHandler, MessageHandler
 
 from conv_hl.reserve_conv_hl import reserve_conv_hl
@@ -139,6 +140,7 @@ def test_event_selection_sets_creation_marker_after_context_reset(monkeypatch):
             reserve_admin_module, 'set_back_context', AsyncMock())
 
         update = MagicMock()
+        update.callback_query = None
         update.effective_chat.send_message = AsyncMock()
         update.effective_message.message_thread_id = None
         context = MagicMock()
@@ -150,6 +152,59 @@ def test_event_selection_sets_creation_marker_after_context_reset(monkeypatch):
         assert result == 1
         assert context.user_data['command'] == 'tickets_admin:create'
         assert context.user_data['postfix_for_cancel'] == 'tickets_admin:create'
+
+    asyncio.run(run())
+
+
+def test_event_selection_edits_tickets_admin_message_on_callback(monkeypatch):
+    async def run():
+        reserve_admin_module = import_module('handlers.reserve_admin_hl')
+        monkeypatch.setattr(
+            reserve_admin_module, 'init_conv_hl_dialog', AsyncMock())
+        monkeypatch.setattr(
+            reserve_admin_module, 'set_back_context', AsyncMock())
+
+        update = MagicMock()
+        update.callback_query.edit_message_text = AsyncMock()
+        update.callback_query.edit_message_reply_markup = AsyncMock()
+        update.effective_chat.send_message = AsyncMock()
+        update.effective_message.message_thread_id = None
+        context = MagicMock()
+        context.user_data = {}
+
+        await reserve_admin_module.event_selection_option(
+            update, context, command='tickets_admin:create')
+
+        update.callback_query.edit_message_text.assert_awaited_once()
+        update.effective_chat.send_message.assert_not_awaited()
+        update.callback_query.edit_message_reply_markup.assert_not_awaited()
+
+    asyncio.run(run())
+
+
+def test_event_selection_fallback_removes_previous_keyboard(monkeypatch):
+    async def run():
+        reserve_admin_module = import_module('handlers.reserve_admin_hl')
+        monkeypatch.setattr(
+            reserve_admin_module, 'init_conv_hl_dialog', AsyncMock())
+        monkeypatch.setattr(
+            reserve_admin_module, 'set_back_context', AsyncMock())
+
+        update = MagicMock()
+        update.callback_query.edit_message_text = AsyncMock(
+            side_effect=BadRequest('Message cannot be edited'))
+        update.callback_query.edit_message_reply_markup = AsyncMock()
+        update.effective_chat.send_message = AsyncMock()
+        update.effective_message.message_thread_id = None
+        context = MagicMock()
+        context.user_data = {}
+
+        await reserve_admin_module.event_selection_option(
+            update, context, command='tickets_admin:create')
+
+        update.effective_chat.send_message.assert_awaited_once()
+        update.callback_query.edit_message_reply_markup.assert_awaited_once_with(
+            reply_markup=None)
 
     asyncio.run(run())
 
