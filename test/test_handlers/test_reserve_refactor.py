@@ -17,6 +17,7 @@ from handlers.reserve.input import _update_children as input_update_children
 from handlers.reserve.input import get_phone
 from handlers.reserve.payment import show_reservation_summary
 from settings.settings import COMMAND_DICT
+from utilities.utl_check import is_admin_workflow
 
 
 def test_validate_phone_or_request_normalizes_phone(monkeypatch):
@@ -224,6 +225,47 @@ def test_update_children_modes(monkeypatch):
         }
         res = await _update_children(update, context)
         assert res == [("Имя3", 5, 3)]
+
+    asyncio.run(run())
+
+
+def test_ticket_transfer_uses_operation_grant_for_admin_child_search(monkeypatch):
+    async def run():
+        user_id = 12345
+        update = MagicMock()
+        update.effective_user.id = user_id
+        context = MagicMock()
+        context.session = MagicMock()
+
+        assert is_admin_workflow('tickets_admin:migration')
+        assert not is_admin_workflow('migration_admin')
+
+        for has_grant in (True, False):
+            search = AsyncMock(return_value=[('Child', 8, 1)])
+            can_operation = AsyncMock(return_value=has_grant)
+            monkeypatch.setattr(
+                'handlers.reserve.common.db_postgres.search_children', search)
+            monkeypatch.setattr(
+                'handlers.reserve.common.can_operation', can_operation)
+            context.user_data = {
+                'command': 'tickets_admin:migration',
+                'reserve_user_data': {
+                    'child_filter_mode': 'SEARCH_NAME',
+                    'child_search_name': 'Child',
+                },
+            }
+
+            result = await _update_children(update, context)
+
+            assert result == [('Child', 8, 1)]
+            can_operation.assert_awaited_once_with(
+                user_id, 'migration_admin', context.session)
+            search.assert_awaited_once_with(
+                context.session,
+                name_query='Child',
+                user_id=None if has_grant else user_id,
+                admin_mode=has_grant,
+            )
 
     asyncio.run(run())
 

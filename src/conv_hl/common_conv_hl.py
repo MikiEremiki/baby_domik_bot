@@ -11,20 +11,11 @@ from telegram.ext import (
 from telegram.warnings import PTBUserWarning
 
 from handlers import main_hl, reserve_hl
-from settings.settings import COMMAND_DICT
+from settings.settings import KNOWN_WORKFLOW_COMMANDS
 
 F_text_and_no_command = filters.TEXT & ~filters.COMMAND
 cancel_callback_handler = CallbackQueryHandler(main_hl.cancel, '^Отменить')
 back_callback_handler = CallbackQueryHandler(main_hl.back, '^Назад')
-
-KNOWN_WORKFLOW_COMMANDS = frozenset(
-    command[0] for command in COMMAND_DICT.values()
-) | frozenset({
-    'reserve_admin',
-    'migration_admin',
-    'tickets_admin:create',
-    'tickets_admin:migration',
-})
 
 common_fallbacks = [
     CommandHandler('start', main_hl.start),

@@ -94,6 +94,20 @@ def test_grantable_items_excludes_public_and_root_only():
             assert entry[0] in plain_keys
 
 
+def test_migration_grant_is_an_operation_not_a_slash_command():
+    assert 'MIGRATION_ADMIN' not in COMMAND_DICT
+
+    migration_grant = next(
+        item for item in grantable_items(ADMIN_ID[0])
+        if item.key == 'migration_admin'
+    )
+    assert migration_grant.group == 'operations'
+    assert migration_grant.label == 'Перенос билета'
+
+    menu_commands = _run(get_user_menu_commands(ADMIN_ID[0], AsyncMock()))
+    assert 'migration_admin' not in {command.command for command in menu_commands}
+
+
 def test_grantable_items_database_key_only_for_privileged():
     root_keys = {i.key for i in grantable_items(ADMIN_ID[0])}
     other_keys = {i.key for i in grantable_items(REGULAR)}

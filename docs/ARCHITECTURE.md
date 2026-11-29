@@ -77,7 +77,7 @@ baby_domik_bot/
 │   │   +-- email_hl.py         # Валидация и сохранение email покупателя
 │   │   +-- offer_hl.py         # Офферы
 │   │   +-- list_wait_hl.py     # Лист ожидания
-│   │   +-- migration_admin_hl.py # Админские миграции
+│   │   +-- migration_admin_hl.py # Общая логика переноса из tickets_admin
 │   │   +-- error_hl.py         # Обработка ошибок
 │   │   +-- receipt_hl.py       # Админская команда /receipt, отправка чека клиенту
 │   │   +-- schedule_sync_hl.py # Результаты выгрузки расписания (бот)

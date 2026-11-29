@@ -8,13 +8,13 @@ from telegram import (
 )
 from telegram.constants import ChatAction
 from telegram.error import BadRequest, NetworkError, TimedOut
-from telegram.ext import ApplicationHandlerStop, ContextTypes, ConversationHandler
+from telegram.ext import ContextTypes, ConversationHandler
 
 from api.googlesheets import write_client_list_waiting
 from api.gspread_pub import publish_write_client_list_waiting
 from db import db_postgres
 from handlers.common_hl import validate_phone_or_request
-from handlers.email_hl import check_email_and_update_user, retry_get_email
+from handlers.email_hl import retry_get_email
 from handlers.reserve.common import (
     _update_children,
     get_child_text_and_reply,
@@ -31,12 +31,13 @@ from permissions import can_operation, can_or_false
 from settings.settings import (
     ADMIN_GROUP,
     COMMAND_DICT,
+    KNOWN_WORKFLOW_COMMANDS,
 )
 from utilities.utl_check import (
     check_available_ticket_by_free_seat,
-    check_entered_command,
     is_admin_workflow,
 )
+from utilities.utl_context import clean_context_on_end_handler
 from utilities.utl_func import (
     build_show_list_text,
     set_back_context,
@@ -52,9 +53,25 @@ from utilities.utl_text import check_email
 from utilities.utl_tg import is_not_modified
 
 reserve_hl_logger = logging.getLogger('bot.reserve_hl')
+PUBLIC_EMAIL_MODES = {
+    'reserve': False,
+    'studio': True,
+}
 
 
 async def get_email(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
+    command = context.user_data.get('command')
+    if not isinstance(command, str) or command not in PUBLIC_EMAIL_MODES:
+        if isinstance(command, str) and command in KNOWN_WORKFLOW_COMMANDS:
+            return ConversationHandler.END
+
+        await update.effective_chat.send_message(
+            'Не удалось определить режим текущего бронирования. '
+            'Запустите сценарий заново командой /reserve или /studio.')
+        await clean_context_on_end_handler(reserve_hl_logger, context)
+        return ConversationHandler.END
+
+    only_child = PUBLIC_EMAIL_MODES[command]
     query = update.callback_query
     reserve_user_data = context.user_data['reserve_user_data']
     if query:
@@ -119,21 +136,10 @@ async def get_email(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
         context.session, schedule_event_id)
     context.session.add(schedule_event)
     await context.session.refresh(schedule_event)
-    theater_event = await db_postgres.get_theater_event(context.session,
-                                                        schedule_event.theater_event_id)
+    await db_postgres.get_theater_event(context.session,
+                                        schedule_event.theater_event_id)
     type_event = await db_postgres.get_type_event(context.session,
                                                   schedule_event.type_event_id)
-
-    check_command = check_entered_command(context, 'reserve')
-    only_child = None
-    if check_command:
-        only_child = False
-    check_command = check_entered_command(context, 'studio')
-    if check_command:
-        only_child = True
-    if only_child is None:
-        reserve_hl_logger.error(f'{only_child=}')
-        raise ApplicationHandlerStop
 
     check_ticket = check_available_ticket_by_free_seat(
         schedule_event,
@@ -150,7 +156,7 @@ async def get_email(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
         text = f'{update.effective_message.text}\n\nДа'
         entities = update.effective_message.entities
         await query.edit_message_text(text, entities=entities)
-    if check_command and not check_ticket:
+    if command == 'studio' and not check_ticket:
         await message.delete()
         await send_message_about_list_waiting(update, context)
 

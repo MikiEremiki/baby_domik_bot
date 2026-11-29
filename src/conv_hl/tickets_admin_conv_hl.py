@@ -193,8 +193,8 @@ states = {
     BUYER_CARD: [
         cancel_callback_handler,
     ],
-    # ── Перенос билета — переиспользует логику migration_admin ──
-    # migration_ticket возвращает state=1, далее те же обработчики что в migration_admin
+    # ── Перенос билета — переиспользует общие шаги административного бронирования ──
+    # migration_ticket возвращает state=1, далее работают общие обработчики.
     TRANSFER_PICK: [
         cancel_callback_handler,
         CallbackQueryHandler(main_back, pattern='^Назад'),

@@ -345,7 +345,7 @@ def test_groups_screen_shows_operation_grants():
     _run(env, hl.access_show_groups, update, _context(TARGET))
     markup = update.callback_query.edit_message_text.call_args[1]['reply_markup']
 
-    assert 'Операции (0/1)' in _texts(markup)
+    assert 'Операции (0/2)' in _texts(markup)
 
 
 def test_groups_screen_for_root_target_shows_note_without_toggles():
@@ -411,6 +411,18 @@ def test_toggle_on_second_page_rerenders_same_page():
 def test_operation_grant_can_be_toggled_from_access_ui():
     env = FakeEnv()
     key = 'reserve_admin'
+    idx = _idx(ROOT, key)
+    update = _make_update(ROOT, _cb(f'tg|operations|{idx}'))
+
+    _run(env, hl.access_toggle, update, _context(TARGET))
+
+    assert key in env.access[TARGET]
+    assert (TARGET, key, ROOT) in env.grant_calls
+
+
+def test_transfer_operation_grant_can_be_toggled_from_access_ui():
+    env = FakeEnv()
+    key = 'migration_admin'
     idx = _idx(ROOT, key)
     update = _make_update(ROOT, _cb(f'tg|operations|{idx}'))
 

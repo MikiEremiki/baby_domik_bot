@@ -27,7 +27,6 @@ from conv_hl import (
     birthday_conv_hl,
     afisha_conv_hl,
     support_conv_hl,
-    migration_admin_conv_hl,
     sales_conv_hl,
     profile_conv_hl,
     tickets_conv_hl,
@@ -104,7 +103,7 @@ def _add_callback_handlers(application: Application):
 
 
 def _add_conversation_handlers(application: Application):
-    """Все conversation handlers (11 штук)."""
+    """Все conversation handlers (10 штук)."""
     conversation_handlers = [
         reserve_conv_hl,
         list_wait_conv_hl,
@@ -113,14 +112,12 @@ def _add_conversation_handlers(application: Application):
         profile_conv_hl,
         tickets_conv_hl,
         tickets_admin_conv_hl,
-        migration_admin_conv_hl,
         afisha_conv_hl,
         event_materials_conv_hl,
         support_conv_hl,
     ]
     handler_groups = {
         tickets_admin_conv_hl: 1,
-        migration_admin_conv_hl: 2,
     }
     for handler in conversation_handlers:
         group = handler_groups.get(handler, 0)
@@ -171,13 +168,14 @@ def _add_message_handlers(application: Application):
     application.add_handler(MessageHandler(filters.CONTACT, get_contact))
 
     application.add_handler(MessageHandler(
-        filters.ChatType.PRIVATE & (filters.TEXT |
-                                    filters.ATTACHMENT |
-                                    filters.VIDEO |
-                                    filters.PHOTO |
-                                    filters.FORWARDED |
-                                    filters.Document.IMAGE |
-                                    filters.Document.PDF),
+        filters.ChatType.PRIVATE & ~filters.COMMAND & (
+            filters.TEXT |
+            filters.ATTACHMENT |
+            filters.VIDEO |
+            filters.PHOTO |
+            filters.FORWARDED |
+            filters.Document.IMAGE |
+            filters.Document.PDF),
         main_hl.feedback_send_msg),
     )
     application.add_handler(MessageHandler(

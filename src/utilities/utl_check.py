@@ -56,7 +56,6 @@ def is_admin_workflow(command: str | None) -> bool:
         'reserve_admin',
         'tickets_admin:create',
         'tickets_admin:migration',
-        'migration_admin',
     }
 
 

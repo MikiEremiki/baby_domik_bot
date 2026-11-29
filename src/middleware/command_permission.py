@@ -33,6 +33,20 @@ ACCESS_ENTRY_CALLBACK = 'access'
 CALLBACK_OPERATION_REQUIREMENTS = {
     'ta:create': ('tickets_admin', 'reserve_admin'),
 }
+CALLBACK_OPERATION_PREFIX_REQUIREMENTS = {
+    'ta:transfer:': ('tickets_admin', 'migration_admin'),
+}
+
+
+def _callback_operation_requirement(clean_data: str) -> tuple[str, str] | None:
+    requirement = CALLBACK_OPERATION_REQUIREMENTS.get(clean_data)
+    if requirement is not None:
+        return requirement
+
+    for prefix, requirement in CALLBACK_OPERATION_PREFIX_REQUIREMENTS.items():
+        if clean_data.startswith(prefix):
+            return requirement
+    return None
 
 
 def _callback_to_command(callback_data: str) -> str | None:
@@ -44,7 +58,8 @@ def _callback_to_command(callback_data: str) -> str | None:
     """
     intent_id, clean_data = remove_intent_id(callback_data or '')
 
-    if intent_id is None and clean_data in CALLBACK_OPERATION_REQUIREMENTS:
+    if (intent_id is None
+            and _callback_operation_requirement(clean_data) is not None):
         return 'tickets_admin'
 
     # Access-management screen: entry button and all its inner callbacks
@@ -69,8 +84,9 @@ def _callback_to_command(callback_data: str) -> str | None:
 
 def _callback_required_permissions(callback_data: str) -> tuple[tuple[str, str], ...]:
     intent_id, clean_data = remove_intent_id(callback_data or '')
-    if intent_id is None and clean_data in CALLBACK_OPERATION_REQUIREMENTS:
-        command, operation = CALLBACK_OPERATION_REQUIREMENTS[clean_data]
+    requirement = _callback_operation_requirement(clean_data)
+    if intent_id is None and requirement is not None:
+        command, operation = requirement
         return (('command', command), ('operation', operation))
 
     command = _callback_to_command(callback_data)

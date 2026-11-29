@@ -252,8 +252,8 @@ async def _update_children(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if command in {'tickets_admin:create', 'reserve_admin'}:
                 is_admin = await can_operation(
                     user_id, 'reserve_admin', context.session)
-            elif command in {'tickets_admin:migration', 'migration_admin'}:
-                is_admin = await can_or_false(
+            elif command == 'tickets_admin:migration':
+                is_admin = await can_operation(
                     user_id, 'migration_admin', context.session)
             else:
                 is_admin = await can_or_false(

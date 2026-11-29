@@ -42,6 +42,16 @@ def test_callback_to_command_ignores_foreign_intent_and_menu():
     assert cp._callback_to_command('') is None
 
 
+def test_transfer_callback_maps_to_both_required_permissions():
+    callback_data = 'ta:transfer:123'
+
+    assert cp._callback_to_command(callback_data) == 'tickets_admin'
+    assert cp._callback_required_permissions(callback_data) == (
+        ('command', 'tickets_admin'),
+        ('operation', 'migration_admin'),
+    )
+
+
 def test_callback_to_command_foreign_intent_access_returns_none():
     """Foreign intent + 'access' must NOT map to settings:database.
 
@@ -298,6 +308,47 @@ def test_middleware_allows_up_callback_with_grant():
     asyncio.run(call())
 
 
+@pytest.mark.parametrize(
+    ('granted', 'allowed'),
+    [
+        ({'tickets_admin', 'migration_admin'}, True),
+        ({'tickets_admin'}, False),
+        ({'migration_admin'}, False),
+        (set(), False),
+    ],
+)
+def test_transfer_callback_requires_both_grants(granted, allowed):
+    update, call = _run_middleware(REGULAR, 'ta:transfer:123', granted)
+
+    if allowed:
+        asyncio.run(call())
+    else:
+        with pytest.raises(ApplicationHandlerStop):
+            asyncio.run(call())
+        assert update.callback_query.answer.called
+
+
+def test_transfer_callback_operation_backend_error_fails_closed():
+    middleware = _get_middleware()
+    update = _callback_update(REGULAR, 'ta:transfer:123')
+    context = MagicMock()
+    context.session = AsyncMock()
+
+    async def _call():
+        with patch(
+                'middleware.command_permission.can',
+                new_callable=AsyncMock, return_value=True), \
+             patch(
+                'middleware.command_permission.can_operation',
+                new_callable=AsyncMock,
+                side_effect=PermissionBackendError('DB down')):
+            with pytest.raises(ApplicationHandlerStop):
+                await middleware(update, context)
+
+    asyncio.run(_call())
+    assert 'Временная ошибка' in update.callback_query.answer.call_args.args[0]
+
+
 # ─── Regression: callback with /-text goes through callback branch ────────────
 
 def test_callback_with_slash_text_uses_callback_branch():
@@ -397,12 +448,12 @@ def test_all_command_handlers_in_command_dict():
     # Collect commands from conv_hl entry points
     from conv_hl import (
         reserve_conv_hl, list_wait_conv_hl,
-        afisha_conv_hl, support_conv_hl, migration_admin_conv_hl,
+        afisha_conv_hl, support_conv_hl,
         sales_conv_hl, birthday_conv_hl, profile_conv_hl,
     )
     conv_handlers = [
         reserve_conv_hl, list_wait_conv_hl,
-        afisha_conv_hl, support_conv_hl, migration_admin_conv_hl,
+        afisha_conv_hl, support_conv_hl,
         sales_conv_hl, birthday_conv_hl, profile_conv_hl,
     ]
     for conv in conv_handlers:

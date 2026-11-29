@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from importlib import import_module
 from unittest.mock import AsyncMock, MagicMock
 
-from telegram import Chat, Message, Update, User
+from telegram import Chat, Message, MessageEntity, Update, User
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -14,13 +14,12 @@ from telegram.ext import (
 )
 
 from conv_hl import F_text_and_no_command, guard_text_callback
-from conv_hl.migration_admin_conv_hl import migration_admin_conv_hl
 from conv_hl.reserve_conv_hl import reserve_conv_hl
 from conv_hl.tickets_admin_conv_hl import tickets_admin_conv_hl
-from handlers import reserve_hl
+from handlers import main_hl, reserve_hl
 from handlers.tickets_admin.constants import MENU, SEARCH_USER, TICKET_LIST
 from settings.settings import COMMAND_DICT
-from setup_bot_handlers import _add_conversation_handlers
+from setup_bot_handlers import _add_conversation_handlers, _add_message_handlers
 
 
 def test_competing_ticket_workflows_are_registered_in_separate_groups():
@@ -36,7 +35,62 @@ def test_competing_ticket_workflows_are_registered_in_separate_groups():
 
     assert handler_groups['reserve'] == 0
     assert handler_groups['tickets_admin'] == 1
-    assert handler_groups['migration_admin'] == 2
+    assert 'migration_admin' not in handler_groups
+
+
+def test_standalone_migration_command_is_not_registered_or_catalogued():
+    application = MagicMock()
+
+    _add_conversation_handlers(application)
+
+    command_names = {
+        command
+        for call in application.add_handler.call_args_list
+        for command in getattr(call.args[0], 'commands', ())
+    }
+    assert 'migration_admin' not in command_names
+    assert 'MIGRATION_ADMIN' not in COMMAND_DICT
+
+
+def test_unknown_slash_command_is_not_captured_as_feedback():
+    application = MagicMock()
+    _add_message_handlers(application)
+    feedback_handler = next(
+        call.args[0]
+        for call in application.add_handler.call_args_list
+        if call.args[0].callback == main_hl.feedback_send_msg
+    )
+    chat = Chat(id=123, type=Chat.PRIVATE)
+    user = User(id=456, first_name='Tester', is_bot=False)
+    command = '/migration_admin'
+    command_update = Update(
+        update_id=5,
+        message=Message(
+            message_id=5,
+            date=datetime.now(UTC),
+            chat=chat,
+            from_user=user,
+            text=command,
+            entities=[MessageEntity(
+                type=MessageEntity.BOT_COMMAND,
+                offset=0,
+                length=len(command),
+            )],
+        ),
+    )
+    text_update = Update(
+        update_id=6,
+        message=Message(
+            message_id=6,
+            date=datetime.now(UTC),
+            chat=chat,
+            from_user=user,
+            text='Обычное сообщение',
+        ),
+    )
+
+    assert not feedback_handler.check_update(command_update)
+    assert feedback_handler.check_update(text_update)
 
 
 def test_reserve_list_next_and_persistent_handlers_are_preserved():
@@ -92,6 +146,46 @@ def test_persistent_conversations_restore_after_application_initialization():
                 handler._conversations.pop(key, None)
                 if previous_states[handler] is not missing:
                     handler._conversations[key] = previous_states[handler]
+
+    asyncio.run(run())
+
+
+def test_persistent_ticket_transfer_restores_workflow_and_source_ticket():
+    async def run():
+        persistence = DictPersistence()
+        key = (789, 987)
+        await persistence.update_conversation('tickets_admin', key, 1)
+        await persistence.update_user_data(key[1], {
+            'command': 'tickets_admin:migration',
+            'tickets_admin': {'ticket_id': 321},
+            'reserve_admin_data': {'ticket_id': 321},
+            'reserve_user_data': {'client_data': {'phone': '9123456789'}},
+        })
+
+        application = (
+            Application.builder()
+            .token('123456:TEST')
+            .persistence(persistence)
+            .build()
+        )
+        _add_conversation_handlers(application)
+        missing = object()
+        previous_state = tickets_admin_conv_hl._conversations.pop(key, missing)
+        try:
+            await application._initialize_persistence()
+            await application._add_ch_to_persistence(tickets_admin_conv_hl)
+
+            assert tickets_admin_conv_hl._conversations[key] == 1
+            restored_data = application.user_data[key[1]]
+            assert restored_data['command'] == 'tickets_admin:migration'
+            assert restored_data['tickets_admin']['ticket_id'] == 321
+            assert restored_data['reserve_admin_data']['ticket_id'] == 321
+            assert restored_data['reserve_user_data']['client_data']['phone'] == (
+                '9123456789')
+        finally:
+            tickets_admin_conv_hl._conversations.pop(key, None)
+            if previous_state is not missing:
+                tickets_admin_conv_hl._conversations[key] = previous_state
 
     asyncio.run(run())
 
@@ -187,8 +281,7 @@ def test_create_callback_routes_through_registered_tickets_admin_group(monkeypat
 def test_all_competing_text_handlers_have_command_guards():
     for conversation in (
             reserve_conv_hl,
-            tickets_admin_conv_hl,
-            migration_admin_conv_hl):
+            tickets_admin_conv_hl):
         for state_handlers in conversation.states.values():
             for handler in state_handlers:
                 if (isinstance(handler, MessageHandler)
@@ -260,8 +353,7 @@ def test_exact_supported_workflow_markers_are_accepted():
     async def run():
         for marker in (
                 'reserve', 'studio', 'list', 'reserve_admin', 'tickets_admin',
-                'tickets_admin:create', 'tickets_admin:migration',
-                'migration_admin'):
+                'tickets_admin:create', 'tickets_admin:migration'):
             callback = MagicMock()
 
             async def target_callback(update, context, callback=callback):
@@ -442,7 +534,7 @@ def test_active_tickets_admin_ends_and_reserve_handles_same_text():
     asyncio.run(run())
 
 
-def test_active_standalone_migration_ends_after_ticket_cabinet_handles_text():
+def test_unregistered_standalone_migration_does_not_handle_text():
     async def run():
         application = (
             Application.builder()
@@ -466,7 +558,6 @@ def test_active_standalone_migration_ends_after_ticket_cabinet_handles_text():
         key = (chat.id, user.id)
         missing = object()
         tickets_state = tickets_admin_conv_hl._conversations.pop(key, missing)
-        migration_state = migration_admin_conv_hl._conversations.pop(key, missing)
         target_handler = next(
             handler for handler in tickets_admin_conv_hl.states[2]
             if isinstance(handler, MessageHandler)
@@ -483,7 +574,6 @@ def test_active_standalone_migration_ends_after_ticket_cabinet_handles_text():
         context = MagicMock()
         context.user_data = {'command': 'tickets_admin:migration'}
         tickets_admin_conv_hl._conversations[key] = 2
-        migration_admin_conv_hl._conversations[key] = 0
 
         try:
             processed = []
@@ -496,17 +586,13 @@ def test_active_standalone_migration_ends_after_ticket_cabinet_handles_text():
                         processed.append(handler.name)
                         break
 
-            assert processed == ['tickets_admin', 'migration_admin']
+            assert processed == ['tickets_admin']
             assert tickets_admin_conv_hl._conversations[key] == TICKET_LIST
-            assert key not in migration_admin_conv_hl._conversations
             assert target_calls.call_count == 1
         finally:
             target_handler.callback = original_callback
             tickets_admin_conv_hl._conversations.pop(key, None)
-            migration_admin_conv_hl._conversations.pop(key, None)
             if tickets_state is not missing:
                 tickets_admin_conv_hl._conversations[key] = tickets_state
-            if migration_state is not missing:
-                migration_admin_conv_hl._conversations[key] = migration_state
 
     asyncio.run(run())

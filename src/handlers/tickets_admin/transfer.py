@@ -1,4 +1,4 @@
-"""Transfer (migration) logic for /tickets_admin — reuses migration_admin flow."""
+"""Transfer (migration) logic for /tickets_admin using shared migration steps."""
 from __future__ import annotations
 
 import logging
