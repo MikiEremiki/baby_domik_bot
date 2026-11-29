@@ -77,7 +77,9 @@ def test_reserve_admin_reenters_the_shared_reservation_conversation():
 
     application = MagicMock()
     _add_conversation_handlers(application)
-    registered_handlers = application.add_handlers.call_args[0][0]
+    registered_handlers = [
+        call.args[0] for call in application.add_handler.call_args_list
+    ]
     reservation_conversations = [
         handler for handler in registered_handlers
         if isinstance(handler, ConversationHandler)
@@ -85,6 +87,12 @@ def test_reserve_admin_reenters_the_shared_reservation_conversation():
     ]
 
     assert reservation_conversations == [reserve_conv_hl]
+    handler_groups = {
+        call.args[0].name: call.kwargs.get('group', 0)
+        for call in application.add_handler.call_args_list
+        if isinstance(call.args[0], ConversationHandler)
+    }
+    assert handler_groups['reserve'] == 0
 
 
 def test_active_reserve_can_switch_to_admin_and_route_email(monkeypatch):

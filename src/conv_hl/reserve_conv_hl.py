@@ -9,7 +9,7 @@ from conv_hl import (
     build_conversation_handler, handlers_event_selection,
     handlers_client_data_selection,
     cancel_callback_handler, back_callback_handler,
-    F_text_and_no_command, common_fallbacks
+    F_text_and_no_command, common_fallbacks, guard_message_handlers,
 )
 from settings.settings import COMMAND_DICT
 
@@ -168,6 +168,22 @@ for key in handlers_event_selection.keys():
     states[key] = handlers_event_selection[key]
 for key in handlers_client_data_selection.keys():
     states[key] = handlers_client_data_selection[key]
+
+states = guard_message_handlers(
+    states,
+    {
+        2: ('reserve_admin',),
+        'EMAIL': ('reserve', 'studio', 'reserve_admin'),
+        'CUSTOM_TICKET_PARAMS': ('reserve_admin',),
+        'EVENT_BY_ID': ('reserve', 'studio', 'list', 'reserve_admin'),
+        'PHONE_FOR_WAITING': ('reserve', 'studio'),
+        'PROMOCODE_INPUT': ('reserve', 'studio'),
+        'FORMA': ('reserve', 'studio', 'reserve_admin'),
+        'PHONE': ('reserve', 'studio', 'reserve_admin'),
+        'CHILDREN': ('reserve', 'studio', 'reserve_admin'),
+    },
+    allow_unrecognized_states={'EMAIL'},
+)
 
 
 reserve_conv_hl = build_conversation_handler(

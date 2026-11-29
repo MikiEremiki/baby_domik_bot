@@ -32,8 +32,8 @@ from conv_hl import (
     profile_conv_hl,
     tickets_conv_hl,
     tickets_admin_conv_hl,
-    event_materials_conv_hl,
 )
+from conv_hl.event_materials_conv_hl import event_materials_conv_hl
 from middleware import (
     add_glob_on_off_middleware,
     add_db_handlers_middleware,
@@ -118,7 +118,13 @@ def _add_conversation_handlers(application: Application):
         event_materials_conv_hl,
         support_conv_hl,
     ]
-    application.add_handlers(conversation_handlers)
+    handler_groups = {
+        tickets_admin_conv_hl: 1,
+        migration_admin_conv_hl: 2,
+    }
+    for handler in conversation_handlers:
+        group = handler_groups.get(handler, 0)
+        application.add_handler(handler, group=group)
 
 
 def _add_public_commands(application: Application):

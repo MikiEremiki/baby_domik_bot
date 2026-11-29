@@ -35,7 +35,7 @@ from conv_hl import (
     build_conversation_handler,
     cancel_callback_handler,
     F_text_and_no_command, common_fallbacks,
-    handlers_event_selection,
+    handlers_event_selection, guard_message_handlers,
 )
 from handlers import reserve_hl, reserve_admin_hl
 from settings.settings import COMMAND_DICT
@@ -183,6 +183,22 @@ for key in handlers_event_selection:
 # Кнопка «Назад» в tickets_admin
 for state_key in states:
     states[state_key].append(CallbackQueryHandler(main_back, pattern='^Назад'))
+
+states = guard_message_handlers(
+    states,
+    {
+        SEARCH_USER: ('tickets_admin',),
+        SEARCH_TICKET_ID: ('tickets_admin',),
+        SEARCH_CONTACT_PHONE: ('tickets_admin',),
+        SEARCH_CONTACT_EMAIL: ('tickets_admin',),
+        INPUT_EMAIL: ('tickets_admin',),
+        INPUT_PHONE: ('tickets_admin',),
+        INPUT_NOTES: ('tickets_admin',),
+        INPUT_BASE_TICKET: ('tickets_admin',),
+        2: ('tickets_admin:migration',),
+        'CUSTOM_TICKET_PARAMS': ('tickets_admin:migration',),
+    },
+)
 
 
 tickets_admin_conv_hl = build_conversation_handler(

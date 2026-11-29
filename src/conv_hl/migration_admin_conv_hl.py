@@ -20,6 +20,7 @@ from conv_hl import (
     common_fallbacks,
     handlers_client_data_selection,
     handlers_event_selection,
+    guard_message_handlers,
 )
 from db import db_postgres
 from handlers import migration_admin_hl, reserve_admin_hl, reserve_hl
@@ -122,6 +123,18 @@ for key in handlers_event_selection:
     states[key] = handlers_event_selection[key]
 for key in handlers_client_data_selection:
     states[key] = handlers_client_data_selection[key]
+
+states = guard_message_handlers(
+    states,
+    {
+        0: ('migration_admin',),
+        2: ('migration_admin',),
+        'CUSTOM_TICKET_PARAMS': ('migration_admin',),
+        'FORMA': ('migration_admin',),
+        'PHONE': ('migration_admin',),
+        'CHILDREN': ('migration_admin',),
+    },
+)
 
 
 migration_admin_conv_hl = build_conversation_handler(
