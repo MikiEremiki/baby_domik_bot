@@ -994,16 +994,14 @@ async def cancel(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
     reserve_text = (f'/{COMMAND_DICT['RESERVE'][0]} - для повторного '
                     f'резервирования свободных мест на мероприятие\n')
     reserve_admin_text = (
-        f'/{COMMAND_DICT['RESERVE_ADMIN'][0]} - для повторной '
-        f'записи без подтверждения\n')
+        'Создание билета теперь доступно в меню /tickets_admin.\n')
     migration_admin_text = (
         f'/{COMMAND_DICT['MIGRATION_ADMIN'][0]} - для повторного '
         f'переноса без подтверждения\n')
     studio_text = (f'/{COMMAND_DICT['STUDIO'][0]} - для повторного '
                    f'резервирования свободных мест на мероприятие\n')
     studio_admin_text = (
-        f'/{COMMAND_DICT['RESERVE_ADMIN'][0]} - для повторной '
-        f'записи без подтверждения\n')
+        'Создание билета теперь доступно в меню /tickets_admin.\n')
     bd_order_text = (f'/{COMMAND_DICT['BD_ORDER'][0]} - для повторной '
                      f'отправки заявки на проведение Дня рождения\n')
     
@@ -1060,6 +1058,14 @@ async def cancel(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
         case 'migration_admin':
             text += (use_command_text + migration_admin_text)
             await cancel_common(update, text)
+        case 'tickets_admin:create':
+            text += '<b>Действие отменено</b>'
+            await cancel_common(update, text)
+            if '|' in query.data:
+                await cancel_tickets_db_and_gspread(update, context)
+            await clean_context_on_end_handler(main_handlers_logger, context)
+            from conv_hl.tickets_admin_conv_hl import enter_tickets_admin
+            return await enter_tickets_admin(update, context)
         case 'tickets_admin':
             text += '<b>Действие отменено</b>'
             await cancel_common(update, text)
@@ -1118,7 +1124,7 @@ async def help_cmd(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
         'REFUNDED_MIGRATED', 'ECHO', 'TICKETS'
     ]
     admin_only_keys = [
-        'RESERVE_ADMIN', 'MIGRATION_ADMIN',
+        'MIGRATION_ADMIN',
         'SEND_APPROVE_MSG', 'TICKETS_ADMIN',
         'CANCEL_OLD_TICKETS', 'SET_USER_STATUS', 'SYNC_SCHEDULE',
     ]

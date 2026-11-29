@@ -3,12 +3,25 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import permissions
 from permissions import (
-    can, grant, revoke, grantable_items, list_users_with_access, is_privileged,
-    get_allowed_settings, get_available_commands, normalize_key, _is_granted,
-    get_user_menu_commands, PermissionBackendError,
+    PermissionBackendError,
+    _is_granted,
+    can,
+    can_operation,
+    get_allowed_settings,
+    get_available_commands,
+    get_user_menu_commands,
+    grant,
+    grantable_items,
+    is_privileged,
+    list_users_with_access,
+    normalize_key,
+    revoke,
 )
 from settings.settings import (
-    ADMIN_ID, SETTINGS_SECTIONS, SETTINGS_DATABASE_KEY, COMMAND_DICT,
+    ADMIN_ID,
+    COMMAND_DICT,
+    SETTINGS_DATABASE_KEY,
+    SETTINGS_SECTIONS,
 )
 
 REGULAR = 999999999
@@ -95,7 +108,17 @@ def test_grantable_items_deterministic_and_unique():
     assert a == b
     assert len({i.key for i in a}) == len(a)
     # 'tech' group is empty because all tech commands are root_only
-    assert {i.group for i in a} == {'commands', 'settings', 'update'}
+    assert {i.group for i in a} == {
+        'commands', 'operations', 'settings', 'update'}
+
+
+def test_reserve_admin_is_grantable_only_as_an_operation():
+    items = grantable_items(ADMIN_ID[0])
+    reserve_creation = next(
+        item for item in items if item.key == 'reserve_admin')
+
+    assert reserve_creation.group == 'operations'
+    assert 'RESERVE_ADMIN' not in COMMAND_DICT
 
 
 def _session_with_existing(existing=None):
@@ -263,6 +286,18 @@ def test_can_tickets_admin_allowed_with_grant():
     with patch('permissions.get_user_access', new_callable=AsyncMock) as acc:
         acc.return_value = {'tickets_admin'}
         assert _run(can(REGULAR, 'tickets_admin', AsyncMock())) is True
+
+
+def test_can_operation_requires_its_own_grant():
+    with patch('permissions.get_user_access', new_callable=AsyncMock) as acc:
+        acc.return_value = {'tickets_admin'}
+        assert _run(can_operation(
+            REGULAR, 'reserve_admin', AsyncMock())) is False
+        acc.return_value = {'reserve_admin'}
+        assert _run(can_operation(
+            REGULAR, 'reserve_admin', AsyncMock())) is True
+        assert _run(can_operation(
+            REGULAR, 'unknown_operation', AsyncMock())) is False
 
 
 def test_can_tickets_admin_allowed_to_super_admin():

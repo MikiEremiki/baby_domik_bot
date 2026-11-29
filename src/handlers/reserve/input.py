@@ -2,50 +2,54 @@ import logging
 
 from sulguk import transform_html
 from telegram import (
-    Update, InlineKeyboardMarkup, InlineKeyboardButton,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Update,
 )
-from telegram.error import TimedOut, NetworkError, BadRequest
-from telegram.ext import (
-    ContextTypes, ConversationHandler, ApplicationHandlerStop)
 from telegram.constants import ChatAction
+from telegram.error import BadRequest, NetworkError, TimedOut
+from telegram.ext import ApplicationHandlerStop, ContextTypes, ConversationHandler
 
-from api.gspread_pub import (
-    publish_write_client_list_waiting)
-
+from api.googlesheets import write_client_list_waiting
+from api.gspread_pub import publish_write_client_list_waiting
 from db import db_postgres
 from handlers.common_hl import validate_phone_or_request
-from handlers.reserve.common import (
-    get_child_text_and_reply,
-    send_msg_get_child, send_msg_get_phone,
-    _update_children,
-)
 from handlers.email_hl import check_email_and_update_user, retry_get_email
+from handlers.reserve.common import (
+    _update_children,
+    get_child_text_and_reply,
+    send_msg_get_child,
+    send_msg_get_phone,
+)
 from handlers.reserve.payment import show_reservation_summary
 from handlers.sub_hl import (
     request_phone_number,
-    send_breaf_message, send_message_about_list_waiting,
+    send_breaf_message,
+    send_message_about_list_waiting,
 )
-from api.googlesheets import write_client_list_waiting
+from permissions import can_operation, can_or_false
+from settings.settings import (
+    ADMIN_GROUP,
+    COMMAND_DICT,
+)
 from utilities.utl_check import (
     check_available_ticket_by_free_seat,
-    check_entered_command
+    check_entered_command,
+    is_admin_workflow,
 )
 from utilities.utl_func import (
-    set_back_context,
     build_show_list_text,
+    set_back_context,
 )
 from utilities.utl_kbd import (
     add_btn_back_and_cancel,
+    create_kbd_edit_children,
+    create_phone_confirm_btn,
     create_replay_markup,
     remove_intent_id,
-    create_phone_confirm_btn, create_kbd_edit_children,
 )
 from utilities.utl_text import check_email
 from utilities.utl_tg import is_not_modified
-from permissions import can_or_false
-from settings.settings import (
-    ADMIN_GROUP, COMMAND_DICT,
-)
 
 reserve_hl_logger = logging.getLogger('bot.reserve_hl')
 
@@ -250,10 +254,14 @@ async def _is_admin_mode(
 ) -> bool:
     """Проверяет, является ли текущая сессия административной."""
     command = context.user_data.get('command', '')
-    if '_admin' not in command:
+    if not is_admin_workflow(command):
         return False
     try:
-        return await can_or_false(user_id, 'RESERVE_ADMIN', context.session)
+        if command in {'tickets_admin:create', 'reserve_admin'}:
+            return await can_operation(
+                user_id, 'reserve_admin', context.session)
+        return await can_or_false(
+            user_id, 'migration_admin', context.session)
     except Exception:
         return False
 
@@ -734,7 +742,7 @@ async def get_children(
                 has_phone = (reserve_user_data
                              .get('client_data', {})
                              .get('phone'))
-                if has_phone and (('_admin' in command) or (mode == 'PHONE')):
+                if has_phone and (is_admin_workflow(command) or mode == 'PHONE'):
                     phone = reserve_user_data['client_data']['phone']
                     # Ищем взрослого по телефону
                     parent_id = await db_postgres.get_adult_person_id_by_phone(
@@ -773,7 +781,7 @@ async def get_children(
             selected_children = reserve_user_data.get('selected_children', [])
             limit = chose_base_ticket.quality_of_children
             command = context.user_data.get('command', '')
-            is_admin = '_admin' in command
+            is_admin = is_admin_workflow(command)
             mode = reserve_user_data.get('child_filter_mode', 'PHONE')
 
             # Считаем количество телефонов у пользователя

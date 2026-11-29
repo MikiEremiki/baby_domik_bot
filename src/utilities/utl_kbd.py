@@ -153,7 +153,8 @@ async def create_kbd_and_text_tickets_for_choice(
     if has_season_tickets:
         text += f'<br><b>{SUBSCRIPTION_INFO_BOT}</b><br>'
 
-    if '_admin' in context.user_data.get('command', ''):
+    command = context.user_data.get('command', '')
+    if '_admin' in command or command == 'tickets_admin:create':
         text += "__________<br>🏷 <b>Индивидуальный расчет</b> (нестандартное кол-во мест/цена)<br>"
         button_tmp = InlineKeyboardButton(
             text='🏷 Индивидуальный билет',

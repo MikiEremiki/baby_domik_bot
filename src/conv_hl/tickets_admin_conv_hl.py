@@ -1,52 +1,92 @@
 """Conversation handler for /tickets_admin — админское меню управления билетом."""
 from __future__ import annotations
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from sulguk import transform_html
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
-    CommandHandler, ContextTypes, MessageHandler,
     CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
 )
 
-from handlers import init_conv_hl_dialog
+from conv_hl import (
+    F_text_and_no_command,
+    build_conversation_handler,
+    cancel_callback_handler,
+    common_fallbacks,
+    guard_message_handlers,
+    handlers_client_data_selection,
+    handlers_event_selection,
+)
+from handlers import init_conv_hl_dialog, reserve_admin_hl, reserve_hl
 from handlers.main_hl import back as main_back
 from handlers.receipt_hl import receipt_send_callback
 from handlers.tickets_admin import (
-    # States
-    MENU, SEARCH_USER, TICKET_LIST, TICKET_CARD, STATUS_PICK,
-    INPUT_EMAIL, INPUT_PHONE, INPUT_NOTES, NOTES_MODE, INPUT_BASE_TICKET,
-    BUYER_CARD, BUYER_TICKETS, SEARCH_TICKET_ID, SEARCH_CONTACT_PHONE,
-    SEARCH_CONTACT_EMAIL, TRANSFER_PICK,
-    # Callbacks
-    tickets_admin_callback,
-    # Inputs
-    handle_search_user, handle_search_ticket_id,
-    handle_search_contact_phone, handle_search_contact_email,
-    handle_email_input, handle_phone_input, handle_notes_input,
+    BUYER_CARD,
+    BUYER_TICKETS,
+    INPUT_BASE_TICKET,
+    INPUT_EMAIL,
+    INPUT_NOTES,
+    INPUT_PHONE,
+    MENU,
+    NOTES_MODE,
+    SEARCH_CONTACT_EMAIL,
+    SEARCH_CONTACT_PHONE,
+    SEARCH_TICKET_ID,
+    SEARCH_USER,
+    STATUS_PICK,
+    TICKET_CARD,
+    TICKET_LIST,
+    TRANSFER_PICK,
+    cb_custom_ticket_params,
+    cb_ticket_selected,
     handle_base_ticket_input,
-    # Display
+    handle_email_input,
+    handle_notes_input,
+    handle_phone_input,
+    handle_search_contact_email,
+    handle_search_contact_phone,
+    handle_search_ticket_id,
+    handle_search_user,
     show_ticket_card,
-    # Transfer (тонкие обёртки для возврата к карточке билета)
-    cb_ticket_selected, cb_custom_ticket_params,
+    tickets_admin_callback,
 )
+from permissions import PermissionBackendError, can_operation
+from settings.settings import COMMAND_DICT
 from utilities.utl_func import set_back_context
 from utilities.utl_kbd import add_btn_back_and_cancel
-from sulguk import transform_html
-from conv_hl import (
-    build_conversation_handler,
-    cancel_callback_handler,
-    F_text_and_no_command, common_fallbacks,
-    handlers_event_selection, guard_message_handlers,
-)
-from handlers import reserve_hl, reserve_admin_hl
-from settings.settings import COMMAND_DICT
+
+
+async def start_ticket_creation(
+        update: Update,
+        context: ContextTypes.DEFAULT_TYPE,
+) -> int:
+    await update.callback_query.answer()
+    return await reserve_admin_hl.event_selection_option(
+        update, context, command='tickets_admin:create')
+
+
+async def _handle_ticket_selection(update, context):
+    if context.user_data.get('command') == 'tickets_admin:create':
+        return await reserve_admin_hl.start_forma_info(update, context)
+    return await cb_ticket_selected(update, context)
+
+
+async def _handle_custom_ticket_params(update, context):
+    if context.user_data.get('command') == 'tickets_admin:create':
+        return await reserve_admin_hl.handle_custom_ticket_params(
+            update, context)
+    return await cb_custom_ticket_params(update, context)
 
 
 async def enter_tickets_admin(
     update: Update,
-    context: 'ContextTypes.DEFAULT_TYPE',
+    context: ContextTypes.DEFAULT_TYPE,
 ) -> int:
     """Стартовая точка /tickets_admin."""
     await init_conv_hl_dialog(update, context)
+    context.user_data['command'] = 'tickets_admin'
     context.user_data['postfix_for_cancel'] = 'tickets_admin'
     context.user_data['tickets_admin'] = {}
 
@@ -59,7 +99,17 @@ async def enter_tickets_admin(
             pass
 
     text = '<b>Меню управления билетом</b><br><br>Выберите способ поиска:'
-    keyboard = [
+    keyboard = []
+    try:
+        can_create_ticket = await can_operation(
+            update.effective_user.id, 'reserve_admin', context.session)
+    except PermissionBackendError:
+        can_create_ticket = False
+    if can_create_ticket:
+        keyboard.append([
+            InlineKeyboardButton('Создать билет', callback_data='ta:create')
+        ])
+    keyboard.extend([
         [InlineKeyboardButton('По билету', callback_data='ta:search_ticket')],
         [InlineKeyboardButton('По пользователю', callback_data='ta:search_user')],
         [InlineKeyboardButton('По контактам', callback_data='ta:search_contact')],
@@ -67,7 +117,7 @@ async def enter_tickets_admin(
             postfix_for_cancel='tickets_admin',
             add_back_btn=False,
         ),
-    ]
+    ])
     reply_markup = InlineKeyboardMarkup(keyboard)
     res = transform_html(text)
     await update.effective_chat.send_message(
@@ -84,6 +134,7 @@ async def enter_tickets_admin(
 states = {
     MENU: [
         cancel_callback_handler,
+        CallbackQueryHandler(start_ticket_creation, pattern='^ta:create$'),
         CallbackQueryHandler(tickets_admin_callback, pattern='^ta:'),
     ],
     SEARCH_USER: [
@@ -163,12 +214,32 @@ states = {
     'TICKET': [
         cancel_callback_handler,
         CallbackQueryHandler(main_back, pattern='^Назад'),
-        CallbackQueryHandler(cb_ticket_selected, pattern='^TICKET'),
+        CallbackQueryHandler(_handle_ticket_selection, pattern='^TICKET'),
     ],
     'CUSTOM_TICKET_PARAMS': [
         cancel_callback_handler,
         CallbackQueryHandler(main_back, pattern='^Назад'),
-        MessageHandler(F_text_and_no_command, cb_custom_ticket_params),
+        MessageHandler(F_text_and_no_command, _handle_custom_ticket_params),
+    ],
+    'EMAIL': [
+        cancel_callback_handler,
+        CallbackQueryHandler(main_back, pattern='^Назад-TICKET'),
+        CallbackQueryHandler(reserve_admin_hl.email_confirm,
+                             pattern=r'.*email_confirm'),
+        MessageHandler(F_text_and_no_command,
+                       reserve_admin_hl.get_email_admin),
+    ],
+    'CONFIRM_RESERVATION': [
+        cancel_callback_handler,
+        CallbackQueryHandler(main_back, pattern='^Назад-CHILDREN'),
+        CallbackQueryHandler(reserve_hl.confirm_admin_reserved,
+                             pattern='^RESERVE_WITHOUT_PAY$'),
+        CallbackQueryHandler(reserve_hl.confirm_admin_without_payment,
+                             pattern='^CONFIRM_WITHOUT_PAY$'),
+        CallbackQueryHandler(reserve_hl.reset_promo, pattern='^RESET_PROMO$'),
+        CallbackQueryHandler(reserve_hl.ask_promo_code, pattern='^PROMO$'),
+        CallbackQueryHandler(reserve_hl.apply_option_promo,
+                             pattern='^PROMO_OPTION'),
     ],
 }
 
@@ -180,9 +251,12 @@ for key in handlers_event_selection:
         # Добавляем кнопку Назад для tickets_admin
         states[key].append(CallbackQueryHandler(main_back, pattern='^Назад'))
 
+for key, state_handlers in handlers_client_data_selection.items():
+    states[key] = state_handlers.copy()
+
 # Кнопка «Назад» в tickets_admin
-for state_key in states:
-    states[state_key].append(CallbackQueryHandler(main_back, pattern='^Назад'))
+for state_handlers in states.values():
+    state_handlers.append(CallbackQueryHandler(main_back, pattern='^Назад'))
 
 states = guard_message_handlers(
     states,
@@ -195,8 +269,13 @@ states = guard_message_handlers(
         INPUT_PHONE: ('tickets_admin',),
         INPUT_NOTES: ('tickets_admin',),
         INPUT_BASE_TICKET: ('tickets_admin',),
-        2: ('tickets_admin:migration',),
-        'CUSTOM_TICKET_PARAMS': ('tickets_admin:migration',),
+        2: ('tickets_admin:create', 'tickets_admin:migration'),
+        'CUSTOM_TICKET_PARAMS': (
+            'tickets_admin:create', 'tickets_admin:migration'),
+        'EMAIL': ('tickets_admin:create',),
+        'FORMA': ('tickets_admin:create', 'tickets_admin:migration'),
+        'PHONE': ('tickets_admin:create', 'tickets_admin:migration'),
+        'CHILDREN': ('tickets_admin:create', 'tickets_admin:migration'),
     },
 )
 

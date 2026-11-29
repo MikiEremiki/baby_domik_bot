@@ -39,6 +39,7 @@ from db.enum import TicketStatus
 from handlers.receipt_hl import build_receipt_button_row
 from schedule.scheduler_jobs import schedule_notification_job
 from settings.settings import ADMIN_GROUP, FILE_ID_RULES, OFFER
+from utilities.utl_check import is_admin_workflow
 from utilities.utl_func import (
     clean_context_on_end_handler,
     create_approve_and_reject_replay,
@@ -626,7 +627,7 @@ async def processing_successful_payment(
 
         if admin_ticket_status:
             new_ticket_status = admin_ticket_status
-        elif '_admin' in command:
+        elif is_admin_workflow(command):
             new_ticket_status = TicketStatus.APPROVED
         else:
             new_ticket_status = TicketStatus.PAID
@@ -649,7 +650,7 @@ async def processing_successful_payment(
         )
         text += booking_details + '<br><br>'
 
-        if '_admin' in command:
+        if is_admin_workflow(command):
             text += f'Добавлено: {update.effective_chat.full_name}<br><br>'
 
         for ticket_id in ticket_ids:
@@ -734,7 +735,8 @@ async def create_reply_markup_and_msg_id_for_admin(update, context):
 
 async def get_thread_id(context, command):
     thread_id = None
-    if 'reserve' in command or 'migration' in command:
+    if ('reserve' in command or 'migration' in command
+            or command == 'tickets_admin:create'):
         thread_id = (context.bot_data['dict_topics_name']
                      .get('Бронирования спектаклей', None))
         # TODO Переписать ключи словаря с топиками на использование enum

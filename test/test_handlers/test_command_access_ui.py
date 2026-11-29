@@ -339,6 +339,15 @@ def test_groups_screen_for_non_privileged_actor_hides_database_in_counter():
         1 for i in grantable_items(ROOT) if i.group == 'settings') - 1
 
 
+def test_groups_screen_shows_operation_grants():
+    env = FakeEnv()
+    update = _make_update(ROOT, _cb('grp'))
+    _run(env, hl.access_show_groups, update, _context(TARGET))
+    markup = update.callback_query.edit_message_text.call_args[1]['reply_markup']
+
+    assert 'Операции (0/1)' in _texts(markup)
+
+
 def test_groups_screen_for_root_target_shows_note_without_toggles():
     env = FakeEnv()
     update = _make_update(ROOT, _cb('grp'))
@@ -399,10 +408,22 @@ def test_toggle_on_second_page_rerenders_same_page():
     assert f'{ACCESS_INTENT_ID}|pg|commands|0' in datas  # previous-page arrow
 
 
+def test_operation_grant_can_be_toggled_from_access_ui():
+    env = FakeEnv()
+    key = 'reserve_admin'
+    idx = _idx(ROOT, key)
+    update = _make_update(ROOT, _cb(f'tg|operations|{idx}'))
+
+    _run(env, hl.access_toggle, update, _context(TARGET))
+
+    assert key in env.access[TARGET]
+    assert (TARGET, key, ROOT) in env.grant_calls
+
+
 def test_callback_data_within_telegram_limit():
     env = FakeEnv()
     for actor in (ROOT, ACTOR):
-        for group in ('commands', 'settings', 'update', 'tech'):
+        for group in ('commands', 'operations', 'settings', 'update', 'tech'):
             update = _make_update(actor, _cb(f'pg|{group}|0'))
             _run(env, hl.access_show_group, update, _context(TARGET))
             markup = update.callback_query.edit_message_text.call_args[1]['reply_markup']

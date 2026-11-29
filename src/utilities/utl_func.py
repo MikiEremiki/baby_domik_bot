@@ -1046,7 +1046,8 @@ async def get_type_event_ids_by_command(command):
         type_event_ids = [usual, new_year, invited, mk]
     if 'studio' in command:
         type_event_ids = [studio]
-    if '_admin' in command or 'list' in command:
+    if ('_admin' in command or 'list' in command
+            or command == 'tickets_admin:create'):
         type_event_ids = all_types
     return type_event_ids
 

@@ -11,12 +11,15 @@ Unknown commands are blocked (fail-closed) for non-root users. On DB error — f
 import logging
 
 from telegram import Update
-from telegram.ext import ContextTypes, TypeHandler, ApplicationHandlerStop
+from telegram.ext import ApplicationHandlerStop, ContextTypes, TypeHandler
 
-from permissions import can, PermissionBackendError
+from permissions import PermissionBackendError, can, can_operation
 from settings.settings import (
-    COMMAND_DICT, SETTINGS_SECTIONS, SETTINGS_PREFIX, SETTINGS_DATABASE_KEY,
     ACCESS_INTENT_ID,
+    COMMAND_DICT,
+    SETTINGS_DATABASE_KEY,
+    SETTINGS_PREFIX,
+    SETTINGS_SECTIONS,
 )
 from utilities.utl_func import extract_command
 from utilities.utl_kbd import remove_intent_id
@@ -27,6 +30,9 @@ cmd_perm_logger = logging.getLogger('bot.middleware.command_permission')
 SETTINGS_DB_INTENT_ID = 'db'
 # callback_data of the "Доступ к командам" entry button
 ACCESS_ENTRY_CALLBACK = 'access'
+CALLBACK_OPERATION_REQUIREMENTS = {
+    'ta:create': ('tickets_admin', 'reserve_admin'),
+}
 
 
 def _callback_to_command(callback_data: str) -> str | None:
@@ -37,6 +43,9 @@ def _callback_to_command(callback_data: str) -> str | None:
     (`settings:database`) and direct command names.
     """
     intent_id, clean_data = remove_intent_id(callback_data or '')
+
+    if intent_id is None and clean_data in CALLBACK_OPERATION_REQUIREMENTS:
+        return 'tickets_admin'
 
     # Access-management screen: entry button and all its inner callbacks
     # The entry button ("access") maps only when there is no intent_id prefix,
@@ -58,28 +67,46 @@ def _callback_to_command(callback_data: str) -> str | None:
     return None
 
 
+def _callback_required_permissions(callback_data: str) -> tuple[tuple[str, str], ...]:
+    intent_id, clean_data = remove_intent_id(callback_data or '')
+    if intent_id is None and clean_data in CALLBACK_OPERATION_REQUIREMENTS:
+        command, operation = CALLBACK_OPERATION_REQUIREMENTS[clean_data]
+        return (('command', command), ('operation', operation))
+
+    command = _callback_to_command(callback_data)
+    if command is None:
+        return ()
+    return (('command', command),)
+
+
 async def _check_callback(update: Update, context: 'ContextTypes.DEFAULT_TYPE', user_id: int) -> None:
     """Check callback_query permissions. Raises ApplicationHandlerStop on denial."""
     cq = update.callback_query
-    cmd_key = _callback_to_command(cq.data)
+    required_permissions = _callback_required_permissions(cq.data)
 
-    if cmd_key is None:
+    if not required_permissions:
         return  # Not a known permissioned callback
 
     session = getattr(context, 'session', None)
-    try:
-        allowed = await can(user_id, cmd_key, session)
-    except PermissionBackendError:
-        cmd_perm_logger.warning(
-            f'User {user_id} callback {cq.data} blocked by DB error')
-        await cq.answer('Временная ошибка, попробуйте позже.', show_alert=True)
-        raise ApplicationHandlerStop
+    for permission_type, permission in required_permissions:
+        try:
+            if permission_type == 'operation':
+                allowed = await can_operation(user_id, permission, session)
+            else:
+                allowed = await can(user_id, permission, session)
+        except PermissionBackendError:
+            cmd_perm_logger.warning(
+                f'User {user_id} callback {cq.data} blocked by DB error')
+            await cq.answer(
+                'Временная ошибка, попробуйте позже.', show_alert=True)
+            raise ApplicationHandlerStop
 
-    if not allowed:
-        cmd_perm_logger.info(
-            f'User {user_id} denied callback {cq.data}')
-        await cq.answer('У вас нет доступа к этому разделу.', show_alert=True)
-        raise ApplicationHandlerStop
+        if not allowed:
+            cmd_perm_logger.info(
+                f'User {user_id} denied callback {cq.data} ({permission})')
+            await cq.answer(
+                'У вас нет доступа к этому разделу.', show_alert=True)
+            raise ApplicationHandlerStop
 
 
 async def _check_command_message(update: Update, context: 'ContextTypes.DEFAULT_TYPE',

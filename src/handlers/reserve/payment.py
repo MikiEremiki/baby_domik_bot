@@ -18,7 +18,9 @@ from db import db_postgres, Promotion
 from db.db_googlesheets import decrease_free_seat
 from db.enum import TicketStatus, PromotionDiscountType
 from utilities.utl_check import (
-    check_entered_command, check_available_ticket_by_free_seat)
+    check_entered_command, check_available_ticket_by_free_seat,
+    is_admin_workflow,
+)
 from handlers.reserve.common import (
     promo_requires_verification,
     process_successful_payment_with_verification,
@@ -224,7 +226,7 @@ async def show_reservation_summary(update: Update,
     ]
 
     command = context.user_data.get('command', '')
-    if '_admin' in command:
+    if is_admin_workflow(command):
         keyboard.append([InlineKeyboardButton(
             "📌 Зарезервировать (оплата позже)", callback_data='RESERVE_WITHOUT_PAY')])
         keyboard.append([InlineKeyboardButton(

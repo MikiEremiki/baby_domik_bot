@@ -18,7 +18,7 @@ from conv_hl.migration_admin_conv_hl import migration_admin_conv_hl
 from conv_hl.reserve_conv_hl import reserve_conv_hl
 from conv_hl.tickets_admin_conv_hl import tickets_admin_conv_hl
 from handlers import reserve_hl
-from handlers.tickets_admin.constants import SEARCH_USER, TICKET_LIST
+from handlers.tickets_admin.constants import MENU, SEARCH_USER, TICKET_LIST
 from settings.settings import COMMAND_DICT
 from setup_bot_handlers import _add_conversation_handlers
 
@@ -60,8 +60,9 @@ def test_persistent_conversations_restore_after_application_initialization():
         persistence = DictPersistence()
         key = (123, 456)
         await persistence.update_conversation('reserve', key, 'EMAIL')
-        await persistence.update_conversation(
-            'tickets_admin', key, SEARCH_USER)
+        await persistence.update_conversation('tickets_admin', key, 'EMAIL')
+        await persistence.update_user_data(
+            key[1], {'command': 'tickets_admin:create'})
 
         application = (
             Application.builder()
@@ -78,11 +79,14 @@ def test_persistent_conversations_restore_after_application_initialization():
             for handler in handlers
         }
         try:
+            await application._initialize_persistence()
             for handler in handlers:
                 await application._add_ch_to_persistence(handler)
 
             assert reserve_conv_hl._conversations[key] == 'EMAIL'
-            assert tickets_admin_conv_hl._conversations[key] == SEARCH_USER
+            assert tickets_admin_conv_hl._conversations[key] == 'EMAIL'
+            assert application.user_data[key[1]]['command'] == (
+                'tickets_admin:create')
         finally:
             for handler in handlers:
                 handler._conversations.pop(key, None)
@@ -111,6 +115,71 @@ def test_tickets_admin_entry_point_keeps_direct_ticket_id(monkeypatch):
         init_dialog.assert_awaited_once_with(update, context)
         show_card.assert_awaited_once_with(
             update, context, 456, edit=False)
+
+    asyncio.run(run())
+
+
+def test_create_callback_routes_through_registered_tickets_admin_group(monkeypatch):
+    async def run():
+        application = (
+            Application.builder()
+            .token('123456:TEST')
+            .persistence(DictPersistence())
+            .build()
+        )
+        _add_conversation_handlers(application)
+        chat = Chat(id=123, type=Chat.PRIVATE)
+        user = User(id=456, first_name='Tester', is_bot=False)
+        message = Message(
+            message_id=4,
+            date=datetime.now(UTC),
+            chat=chat,
+            from_user=user,
+            text='Меню управления билетом',
+        )
+        callback = MagicMock()
+        callback.data = 'ta:create'
+        callback.from_user = user
+        callback.message = message
+        callback.answer = AsyncMock()
+        update = Update(update_id=4, callback_query=callback)
+        key = (chat.id, user.id)
+        missing = object()
+        reserve_state = reserve_conv_hl._conversations.pop(key, missing)
+        tickets_state = tickets_admin_conv_hl._conversations.pop(key, missing)
+        tickets_admin_conv_hl._conversations[key] = MENU
+
+        ticket_admin_module = import_module('conv_hl.tickets_admin_conv_hl')
+        start_flow = AsyncMock(return_value='TICKET')
+        monkeypatch.setattr(
+            ticket_admin_module.reserve_admin_hl,
+            'event_selection_option', start_flow,
+        )
+        context = MagicMock()
+        context.user_data = {'command': 'tickets_admin'}
+
+        try:
+            processed = []
+            for _, handlers in sorted(application.handlers.items()):
+                for handler in handlers:
+                    check_result = handler.check_update(update)
+                    if check_result is not None:
+                        await handler.handle_update(
+                            update, application, check_result, context)
+                        processed.append(handler.name)
+                        break
+
+            assert processed == ['tickets_admin']
+            assert tickets_admin_conv_hl._conversations[key] == 'TICKET'
+            start_flow.assert_awaited_once_with(
+                update, context, command='tickets_admin:create')
+        finally:
+            reserve_conv_hl._conversations.pop(key, None)
+            tickets_admin_conv_hl._conversations.pop(key, None)
+            if reserve_state is not missing:
+                reserve_conv_hl._conversations[key] = reserve_state
+            if tickets_state is not missing:
+                tickets_admin_conv_hl._conversations[key] = tickets_state
 
     asyncio.run(run())
 
@@ -303,7 +372,7 @@ def test_active_reserve_ends_and_next_application_group_handles_same_text(
     asyncio.run(run())
 
 
-def test_active_tickets_admin_ends_and_reserve_handles_same_text(monkeypatch):
+def test_active_tickets_admin_ends_and_reserve_handles_same_text():
     async def run():
         application = (
             Application.builder()
@@ -328,6 +397,11 @@ def test_active_tickets_admin_ends_and_reserve_handles_same_text(monkeypatch):
         missing = object()
         reserve_state = reserve_conv_hl._conversations.pop(key, missing)
         tickets_state = tickets_admin_conv_hl._conversations.pop(key, missing)
+        public_email_handler = next(
+            handler for handler in reserve_conv_hl.states['EMAIL']
+            if isinstance(handler, MessageHandler)
+        )
+        original_callback = public_email_handler.callback
         try:
             public_email = MagicMock()
 
@@ -335,7 +409,8 @@ def test_active_tickets_admin_ends_and_reserve_handles_same_text(monkeypatch):
                 public_email(update, context)
                 return 'EMAIL'
 
-            monkeypatch.setattr(reserve_hl, 'get_email', get_public_email)
+            public_email_handler.callback = guard_text_callback(
+                get_public_email, {'reserve', 'studio'})
             context = MagicMock()
             context.user_data = {'command': 'reserve'}
             reserve_conv_hl._conversations[key] = 'EMAIL'
@@ -356,6 +431,7 @@ def test_active_tickets_admin_ends_and_reserve_handles_same_text(monkeypatch):
             assert key not in tickets_admin_conv_hl._conversations
             assert public_email.call_count == 1
         finally:
+            public_email_handler.callback = original_callback
             reserve_conv_hl._conversations.pop(key, None)
             tickets_admin_conv_hl._conversations.pop(key, None)
             if reserve_state is not missing:

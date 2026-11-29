@@ -273,10 +273,13 @@ async def execute_ticket_migration(
 
 async def event_selection_option(
         update: Update,
-        context: ContextTypes.DEFAULT_TYPE
+        context: ContextTypes.DEFAULT_TYPE,
+        command: str | None = None,
 ):
     await init_conv_hl_dialog(update, context)
 
+    if command is not None:
+        context.user_data['command'] = command
     command = context.user_data['command']
     postfix_for_cancel = command
     context.user_data['postfix_for_cancel'] = postfix_for_cancel

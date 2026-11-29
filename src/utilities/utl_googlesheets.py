@@ -4,8 +4,11 @@ from api.googlesheets import update_ticket_in_gspread
 from api.gspread_pub import publish_update_ticket
 from db import db_postgres
 from db.db_googlesheets import (
-    increase_free_and_decrease_nonconfirm_seat, increase_free_seat)
+    increase_free_and_decrease_nonconfirm_seat,
+    increase_free_seat,
+)
 from db.enum import TicketStatus
+from utilities.utl_check import is_admin_workflow
 
 utl_googlesheets_logger = logging.getLogger('bot.utl_googlesheets')
 
@@ -44,7 +47,7 @@ async def cancel_ticket_and_return_seat(
         text = f'Билет|{ticket.id}-{ticket.status.value}|'
         if ticket.status == TicketStatus.CREATED and changed_seat:
             schedule_event_id = ticket.schedule_event_id
-            if '_admin' in command:
+            if is_admin_workflow(command):
                 result = await increase_free_seat(
                     context, schedule_event_id)
                 text += f'increase_free|{schedule_event_id=}'

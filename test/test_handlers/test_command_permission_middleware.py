@@ -2,14 +2,17 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from telegram import Update, User, Chat, CallbackQuery, Message
+from telegram import CallbackQuery, Chat, Message, Update, User
 from telegram.ext import ApplicationHandlerStop
 
 from middleware import command_permission as cp
-from permissions import can
+from permissions import PermissionBackendError, can
 from settings.settings import (
-    ADMIN_ID, SETTINGS_SECTIONS, SETTINGS_PREFIX, SETTINGS_DATABASE_KEY,
     ACCESS_INTENT_ID,
+    ADMIN_ID,
+    SETTINGS_DATABASE_KEY,
+    SETTINGS_PREFIX,
+    SETTINGS_SECTIONS,
 )
 
 REGULAR = 999999999
@@ -119,6 +122,42 @@ def test_middleware_blocks_section_callback_without_grant():
 def test_middleware_allows_section_callback_with_grant():
     _, call = _run_middleware(REGULAR, 'db|place', {'settings:place'})
     asyncio.run(call())
+
+
+@pytest.mark.parametrize('granted', [
+    {'tickets_admin'},
+    {'reserve_admin'},
+])
+def test_create_ticket_callback_requires_both_grants(granted):
+    update, call = _run_middleware(REGULAR, 'ta:create', granted)
+    with pytest.raises(ApplicationHandlerStop):
+        asyncio.run(call())
+    assert update.callback_query.answer.called
+
+
+def test_create_ticket_callback_allows_both_grants():
+    _, call = _run_middleware(
+        REGULAR, 'ta:create', {'tickets_admin', 'reserve_admin'})
+    asyncio.run(call())
+
+
+def test_create_ticket_callback_fails_closed_when_permissions_unavailable():
+    middleware = _get_middleware()
+    update = _callback_update(REGULAR, 'ta:create')
+    context = MagicMock()
+    context.session = AsyncMock()
+
+    async def call():
+        with patch(
+                'permissions.get_user_access',
+                new_callable=AsyncMock,
+                side_effect=PermissionBackendError('database unavailable'),
+        ):
+            await middleware(update, context)
+
+    with pytest.raises(ApplicationHandlerStop):
+        asyncio.run(call())
+    assert update.callback_query.answer.call_args.kwargs['show_alert'] is True
 
 
 def test_middleware_blocks_access_screen_without_database_grant():
