@@ -1,46 +1,54 @@
 import logging
-from typing import List
 
-from sulguk import transform_html, RenderResult
-from telegram.ext import (
-    ContextTypes, ConversationHandler, ApplicationHandlerStop)
+from faststream.exceptions import FastStreamException
+from nats.errors import Error as NatsError
+from sqlalchemy.exc import SQLAlchemyError
+from sulguk import RenderResult, transform_html
 from telegram import (
-    Update, ReplyKeyboardRemove, LinkPreviewOptions,
-    InlineKeyboardMarkup, InlineKeyboardButton
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    LinkPreviewOptions,
+    ReplyKeyboardRemove,
+    Update,
 )
-from telegram.constants import ChatType, ChatAction, ParseMode
-from telegram.error import BadRequest, TimedOut, Forbidden
+from telegram.constants import ChatAction, ChatType, ParseMode
+from telegram.error import BadRequest, Forbidden, TelegramError, TimedOut
+from telegram.ext import ApplicationHandlerStop, ContextTypes, ConversationHandler
 
-from api.gspread_pub import publish_update_ticket, publish_update_cme
+from api.googlesheets import update_cme_in_gspread, update_ticket_in_gspread
+from api.gspread_pub import publish_update_cme, publish_update_ticket
 from db import db_postgres
-from db.enum import TicketStatus, CustomMadeStatus, UserRole
 from db.db_googlesheets import (
     decrease_nonconfirm_seat,
-    increase_free_seat,
-    increase_free_and_decrease_nonconfirm_seat, update_free_seat,
+    increase_free_and_decrease_nonconfirm_seat,
 )
-from permissions import is_privileged, get_available_commands
+from db.enum import CustomMadeStatus, TicketStatus, UserRole
+from handlers.receipt_hl import build_receipt_button_row
+from permissions import get_available_commands, is_privileged
+from schedule.worker_jobs import cancel_old_created_tickets
 from settings.settings import (
-    COMMAND_DICT, FILE_ID_RULES,
+    COMMAND_DICT,
+    FILE_ID_RULES,
 )
-from api.googlesheets import update_cme_in_gspread, update_ticket_in_gspread
 from utilities.utl_check import is_user_blocked
 from utilities.utl_func import (
-    is_privileged_update, get_back_context, clean_context,
-    clean_context_on_end_handler, cancel_common, del_messages,
-    append_message_ids_back_context, create_str_info_by_schedule_event_id,
-    get_formatted_date_and_time_of_event, get_child_and_adult_from_ticket,
-    extract_status_change
-)
-from utilities.utl_ticket import (
-    cancel_tickets_db_and_gspread, check_and_set_privilege,
-    format_ticket_contacts
+    append_message_ids_back_context,
+    cancel_common,
+    clean_context,
+    clean_context_on_end_handler,
+    del_messages,
+    extract_status_change,
+    get_back_context,
+    is_privileged_update,
 )
 from utilities.utl_place import (
-    effective_place, format_place_footnote, format_place_line
+    effective_place,
+    format_place_footnote,
 )
-from schedule.worker_jobs import cancel_old_created_tickets
-from handlers.receipt_hl import build_receipt_button_row
+from utilities.utl_ticket import (
+    cancel_tickets_db_and_gspread,
+    check_and_set_privilege,
+)
 
 main_handlers_logger = logging.getLogger('bot.main_handlers')
 
@@ -307,9 +315,9 @@ async def confirm_reserve(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
                     ticket_id,
                     str(ticket_status.value),
                 )
-            except Exception as e:
+            except (FastStreamException, NatsError, OSError, TimeoutError):
                 main_handlers_logger.exception(
-                    f"Failed to publish gspread task, fallback to direct call: {e}")
+                    'Failed to publish gspread task, fallback to direct call')
                 await update_ticket_in_gspread(
                     sheet_id_domik, ticket_id, ticket_status.value)
             await db_postgres.update_ticket(context.session,
@@ -365,7 +373,7 @@ async def confirm_reserve(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
     except TimedOut as e:
         main_handlers_logger.error(e)
 
-    text = f'Бронь подтверждена\n'
+    text = 'Бронь подтверждена\n'
     for ticket_id in ticket_ids:
         text += f'Билет {ticket_id}\n'
     try:
@@ -415,7 +423,7 @@ async def reject_privilege(update: Update, _context: 'ContextTypes.DEFAULT_TYPE'
     await query.edit_message_text("Действие отменено.")
 
 
-async def send_approve_message(chat_id, context, ticket_ids: List[int]):
+async def send_approve_message(chat_id, context, ticket_ids: list[int]):
     if await is_user_blocked(context, chat_id, 'sending approve message'):
         return
 
@@ -527,9 +535,9 @@ async def reject_reserve(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
                 ticket_id,
                 str(ticket_status.value),
             )
-        except Exception as e:
+        except (FastStreamException, NatsError, OSError, TimeoutError):
             main_handlers_logger.exception(
-                f"Failed to publish gspread task, fallback to direct call: {e}")
+                'Failed to publish gspread task, fallback to direct call')
             await update_ticket_in_gspread(
                 sheet_id_domik, ticket_id, ticket_status.value)
         await db_postgres.update_ticket(context.session,
@@ -564,7 +572,7 @@ async def reject_reserve(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
         main_handlers_logger.error(e)
         main_handlers_logger.info(text)
 
-    text = f'Бронь отклонена\n'
+    text = 'Бронь отклонена\n'
     for ticket_id in ticket_ids:
         text += f'Билет {ticket_id}\n'
     try:
@@ -635,9 +643,9 @@ async def confirm_birthday(update: Update,
             int(cme_id),
             str(cme_status.value),
         )
-    except Exception as e:
+    except (FastStreamException, NatsError, OSError, TimeoutError):
         main_handlers_logger.exception(
-            f"Failed to publish gspread task, fallback to direct call: {e}")
+            'Failed to publish gspread task, fallback to direct call')
         await update_cme_in_gspread(sheet_id_cme, cme_id, cme_status.value)
     await message.edit_text(
         f'{message.text}\nОбновил статус в гугл-таблице {cme_status.value}')
@@ -753,9 +761,9 @@ async def reject_birthday(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
             int(cme_id),
             str(cme_status.value),
         )
-    except Exception as e:
+    except (FastStreamException, NatsError, OSError, TimeoutError):
         main_handlers_logger.exception(
-            f"Failed to publish gspread task, fallback to direct call: {e}")
+            'Failed to publish gspread task, fallback to direct call')
         await update_cme_in_gspread(sheet_id_cme, cme_id, cme_status.value)
     await message.edit_text(
         f'{message.text}\nОбновил статус в гугл-таблице {cme_status.value}')
@@ -1266,7 +1274,7 @@ async def feedback_send_msg(update: Update,
                         copied_replied_msg.message_id
                     )
                     reply_to_message_id = copied_replied_msg.message_id
-                except Exception as error_message:
+                except (TelegramError, SQLAlchemyError) as error_message:
                     main_handlers_logger.warning(
                         'Не удалось скопировать сообщение, на которое ответили: %s', error_message)
 
@@ -1291,10 +1299,10 @@ async def feedback_send_msg(update: Update,
                 topic_id = await create_new_topic()
                 await send_to_admin(topic_id)
             else:
-                raise e
+                raise
 
-    except Exception as e:
-        main_handlers_logger.exception('Error in feedback_send_msg: %s', e)
+    except (TelegramError, SQLAlchemyError):
+        main_handlers_logger.exception('Error in feedback_send_msg')
         await update.effective_message.reply_text(
             'Произошла ошибка при отправке сообщения администратору. '
             'Попробуйте позже или свяжитесь напрямую.')
@@ -1387,7 +1395,7 @@ async def feedback_reply_msg(
                 context.session, user_id, sent_msg.message_id,
                 message.message_id
             )
-    except Exception as e:
+    except (TelegramError, SQLAlchemyError) as e:
         main_handlers_logger.error('Error sending reply to user %s: %s', user_id,
                                    e)
         await update.effective_message.reply_text(
@@ -1419,7 +1427,7 @@ async def close_feedback_topic(update: Update,
         await context.bot.delete_forum_topic(chat_id=feedback_group_id,
                                              message_thread_id=topic_id)
 
-    except Exception as e:
+    except (TelegramError, SQLAlchemyError) as e:
         main_handlers_logger.error('Error closing feedback topic %s: %s',
                                    topic_id, e)
         await update.effective_message.reply_text(
@@ -1453,8 +1461,7 @@ async def manual_cancel_old_created_tickets(update: Update, context: 'ContextTyp
         await update.effective_message.reply_text(
             'Готово. Проверка и авто-отмена завершены.')
     except Exception as e:
-        main_handlers_logger.exception(
-            f'Ошибка ручного запуска авто-отмены: {e}')
+        main_handlers_logger.exception('Ошибка ручного запуска авто-отмены')
         await update.effective_message.reply_text(f'Ошибка при выполнении: {e}')
 
 

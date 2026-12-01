@@ -1,5 +1,7 @@
 import logging
 
+from faststream.exceptions import FastStreamException
+from nats.errors import Error as NatsError
 from sulguk import transform_html
 from telegram import (
     InlineKeyboardButton,
@@ -32,7 +34,7 @@ from handlers.sub_hl import (
     send_breaf_message,
     send_message_about_list_waiting,
 )
-from permissions import can_operation, can_or_false
+from permissions import PermissionBackendError, can_operation, can_or_false
 from settings.settings import (
     ADMIN_GROUP,
     COMMAND_DICT,
@@ -64,7 +66,7 @@ PUBLIC_EMAIL_MODES = {
 }
 
 
-async def recover_payment_email(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
+async def _ensure_payment_email_recovery_context(update, context):
     user_data = context.user_data
     command = user_data.get('command')
     if (
@@ -75,8 +77,11 @@ async def recover_payment_email(update: Update, context: 'ContextTypes.DEFAULT_T
             'Не удалось безопасно продолжить попытку оплаты. '
             'Обратитесь к администратору; не создавайте новую бронь.')
         user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
-        return ConversationHandler.END
+        return False
+    return True
 
+
+async def _extract_payment_recovery_email_input(update):
     query = update.callback_query
     if query:
         try:
@@ -85,38 +90,51 @@ async def recover_payment_email(update: Update, context: 'ContextTypes.DEFAULT_T
             reserve_hl_logger.error(e)
         _, callback_data = remove_intent_id(query.data)
         if callback_data.startswith('email_confirm|'):
-            email_input = callback_data.split('|', maxsplit=1)[1]
-        else:
-            email_input = None
-    else:
-        email_input = update.effective_message.text
+            return callback_data.split('|', maxsplit=1)[1]
+        return None
+    return update.effective_message.text
 
+
+async def _request_payment_recovery_email(update, context, message):
+    await update.effective_chat.send_message(message)
+    context.user_data['STATE'] = 'EMAIL'
+    return 'EMAIL'
+
+
+def _is_rejected_payment_recovery_email(email, user_data):
+    rejected_email = user_data[PAYMENT_EMAIL_RECOVERY_KEY].get(
+        'rejected_email')
+    return (
+        isinstance(rejected_email, str)
+        and email == rejected_email.strip().lower()
+    )
+
+
+async def _validate_payment_recovery_email(update, context):
+    email_input = await _extract_payment_recovery_email_input(update)
     if not isinstance(email_input, str):
-        await update.effective_chat.send_message(
-            'Введите новый email текстом, чтобы продолжить оплату.')
-        user_data['STATE'] = 'EMAIL'
-        return 'EMAIL'
+        return None, await _request_payment_recovery_email(
+            update,
+            context,
+            'Введите новый email текстом, чтобы продолжить оплату.',
+        )
 
     email = email_input.strip().lower()
     if not check_email(email):
-        await update.effective_chat.send_message(
-            'Неверный формат email. Введите другой адрес:')
-        user_data['STATE'] = 'EMAIL'
-        return 'EMAIL'
+        return None, await _request_payment_recovery_email(
+            update, context, 'Неверный формат email. Введите другой адрес:')
 
-    rejected_email = user_data[PAYMENT_EMAIL_RECOVERY_KEY].get(
-        'rejected_email')
-    if (
-            isinstance(rejected_email, str)
-            and email == rejected_email.strip().lower()
-    ):
-        await update.effective_chat.send_message(
-            'Платежная система отклонила этот адрес. Введите другой email:')
-        user_data['STATE'] = 'EMAIL'
-        return 'EMAIL'
+    if _is_rejected_payment_recovery_email(email, context.user_data):
+        return None, await _request_payment_recovery_email(
+            update,
+            context,
+            'Платежная система отклонила этот адрес. Введите другой email:',
+        )
+    return email, None
 
-    payment_attempt = user_data[PAYMENT_ATTEMPT_KEY]
-    reserve_user_data = user_data['reserve_user_data']
+
+async def _save_payment_recovery_email(update, context, email):
+    reserve_user_data = context.user_data['reserve_user_data']
     await db_postgres.update_user(
         session=context.session,
         user_id=update.effective_user.id,
@@ -124,27 +142,51 @@ async def recover_payment_email(update: Update, context: 'ContextTypes.DEFAULT_T
     )
     reserve_user_data['buyer_email'] = email
 
+
+async def _continue_payment_after_email_recovery(update, context, email):
+    user_data = context.user_data
+    payment_attempt = user_data[PAYMENT_ATTEMPT_KEY]
+    reserve_user_data = user_data['reserve_user_data']
     if payment_attempt.get('last_error') == 'http_400':
         user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
         user_data.pop(PAYMENT_ATTEMPT_KEY, None)
         reserve_user_data.pop('ticket_ids', None)
         reserve_user_data['changed_seat'] = False
-        state = await create_and_send_payment(update, context)
-    else:
-        for ticket_id in payment_attempt['ticket_ids']:
-            await db_postgres.update_ticket(
-                context.session, ticket_id, email=email)
+        return await create_and_send_payment(update, context)
 
-        message = await update.effective_chat.send_message(
-            'Email обновлён. Формирую ссылку на оплату...')
-        state = await retry_payment_with_email(
-            update, context, message, email)
+    for ticket_id in payment_attempt['ticket_ids']:
+        await db_postgres.update_ticket(
+            context.session, ticket_id, email=email)
+
+    message = await update.effective_chat.send_message(
+        'Email обновлён. Формирую ссылку на оплату...')
+    return await retry_payment_with_email(
+        update, context, message, email)
+
+
+def _finish_payment_email_recovery(context, state):
+    user_data = context.user_data
     if state is None:
         state = 'PAID'
     if state == 'PAID':
         user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
     user_data['STATE'] = state
     return state
+
+
+async def recover_payment_email(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
+    user_data = context.user_data
+    if not await _ensure_payment_email_recovery_context(update, context):
+        return ConversationHandler.END
+
+    email, state = await _validate_payment_recovery_email(update, context)
+    if state is not None:
+        return state
+
+    await _save_payment_recovery_email(update, context, email)
+    state = await _continue_payment_after_email_recovery(
+        update, context, email)
+    return _finish_payment_email_recovery(context, state)
 
 
 async def get_email(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
@@ -356,7 +398,7 @@ async def _is_admin_mode(
                 user_id, 'reserve_admin', context.session)
         return await can_or_false(
             user_id, 'migration_admin', context.session)
-    except Exception:
+    except PermissionBackendError:
         return False
 
 
@@ -714,10 +756,7 @@ async def get_children(
             reserve_hl_logger.error(e)
         data = query.data
 
-        if (
-                data.startswith('CHLD_EDIT') or
-                data.startswith('CHLD_DEL') or data == 'CHLD_ADD'
-        ):
+        if data.startswith(('CHLD_EDIT', 'CHLD_DEL')) or data == 'CHLD_ADD':
             return await _handle_chld_edit_callback(update, context)
 
         if data.startswith('CHLD_') or data == 'Далее':
@@ -1195,9 +1234,9 @@ async def _publish_write_client_list_waiting(sheet_id_domik,
     }
     try:
         await publish_write_client_list_waiting(sheet_id_domik, ctx)
-    except Exception as e:
+    except (FastStreamException, NatsError, OSError, TimeoutError):
         reserve_hl_logger.exception(
-            f"Failed to publish gspread task, fallback to direct call: {e}")
+            'Failed to publish gspread task, fallback to direct call')
         await write_client_list_waiting(sheet_id_domik, ctx)
 
 
