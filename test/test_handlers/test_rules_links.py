@@ -29,6 +29,7 @@ def test_start_message_links_to_website(monkeypatch):
 
         sent_text = update.effective_chat.send_message.call_args.kwargs['text']
         assert 'https://baby-theater-domik.ru' in sent_text
+        assert 'Подробные правила и полезная информация — на сайте театра' in sent_text
 
     asyncio.run(run())
 
