@@ -364,6 +364,7 @@ YooKassa → POST /yookassa (FastAPI)
 
 #### 6.7. YooKassa
 - `create_param_payment(...)` (`src\api\yookassa_connect.py`) формирует запрос платежа; `payment_method_type` по умолчанию — `sbp`, тип подтверждения — `redirect` с `return_url=URL_BOT`.
+- В Telegram-бронировании (`src\handlers\sub_hl.py`) до первого `Payment.create` сохраняется контекст попытки: `ticket_ids`, payload и idempotency key. Идентичный повтор после неопределённого сетевого результата использует прежние билеты и ключ; локальная ошибка email повторяет запрос в рамках той же попытки после обновления email билетов. Подтверждённый HTTP 400 с отказом email начинает новую попытку с новым ключом и свежими билетами, оставляя прежние билеты `CREATED` до автоматической отмены через 30 минут. Маршрут recovery в `src\conv_hl\reserve_conv_hl.py` включается только для помеченной попытки и не меняет обычный сбор email.
 - `fetch_payment_receipts(payment_id, timeout)` (`src\api\yookassa_connect.py`) — асинхронная обёртка `Receipt.list` через `asyncio.to_thread` + `wait_for(10s)`.
 - `build_ofd_url(fn, fp, i)` (`src\api\yookassa_connect.py`) — формирует публичную ссылку OFD по фискальным данным.
 - Обработка вебхука (`src\handlers\hooks\yookassa_hl.py`):
