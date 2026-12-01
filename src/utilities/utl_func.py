@@ -47,7 +47,7 @@ from utilities.utl_event import (
 )
 from permissions import (
     bot_is_admin_in_chat, can_or_false, get_user_menu_commands,
-    is_privileged, list_users_with_access,
+    is_menu_command, is_privileged, list_users_with_access,
 )
 
 utilites_logger = logging.getLogger('bot.utilites')
@@ -164,7 +164,7 @@ async def set_menu(bot: ExtBot, session=None) -> None:
     root_only_commands = []
 
     for key, entry in COMMAND_DICT.items():
-        if not entry.in_menu:
+        if not is_menu_command(entry):
             continue
         cmd = BotCommand(entry[0], entry[1])
         if entry.root_only:

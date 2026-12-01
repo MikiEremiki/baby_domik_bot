@@ -20,6 +20,7 @@ from permissions import (
 from settings.settings import (
     ADMIN_ID,
     COMMAND_DICT,
+    CommandEntry,
     SETTINGS_DATABASE_KEY,
     SETTINGS_SECTIONS,
 )
@@ -106,6 +107,32 @@ def test_migration_grant_is_an_operation_not_a_slash_command():
 
     menu_commands = _run(get_user_menu_commands(ADMIN_ID[0], AsyncMock()))
     assert 'migration_admin' not in {command.command for command in menu_commands}
+
+
+def test_operation_grants_are_not_exposed_from_legacy_command_entries():
+    legacy_command_dict = {
+        'RESERVE_ADMIN': CommandEntry(
+            'reserve_admin', 'Создание билета', public=False, in_menu=True),
+        'MIGRATION_ADMIN': CommandEntry(
+            'migration_admin', 'Перенос билета', public=False, in_menu=True),
+    }
+    operation_grants = {
+        'reserve_admin': 'Создание билета',
+        'migration_admin': 'Перенос билета',
+    }
+    get_access = AsyncMock(return_value=set(operation_grants))
+    with patch.object(permissions, 'COMMAND_DICT', legacy_command_dict), \
+         patch.object(permissions, 'OPERATION_GRANTS', operation_grants), \
+         patch('permissions.get_user_access', new=get_access):
+        root_menu = _run(get_user_menu_commands(ADMIN_ID[0], AsyncMock()))
+        granted_user_menu = _run(get_user_menu_commands(REGULAR, AsyncMock()))
+
+    assert not {'reserve_admin', 'migration_admin'} & {
+        command.command for command in root_menu
+    }
+    assert not {'reserve_admin', 'migration_admin'} & {
+        command.command for command in granted_user_menu
+    }
 
 
 def test_grantable_items_database_key_only_for_privileged():
