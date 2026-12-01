@@ -17,7 +17,7 @@ baby_domik_bot/
 │   │   │   │   +-- api.py      # Вебхуки YooKassa и вспомогательные API
 │   │   │   │   +-- auth.py     # Авторизация Telegram Login Widget
 │   │   │   │   +-- booking.py  # Бронирование, оплата, страница «Мои билеты» (/tickets)
-│   │   │   │   +-- pages.py    # HTML-страницы: /, /afisha, /event/{id}, /custom-events, /studio
+│   │   │   │   +-- pages.py    # HTML-страницы: /, /afisha, /event/{id}, /custom-events, /studio, /rules, /useful-information
 │   │   │   +-- site_content.py # Статический контент сайта (глобал `site` в шаблонах)
 │   │   │   +-- services/       # Бизнес-логика веб-сервиса
 │   │   │   │   L-- booking_service.py  # Расчёт цен, промокоды, очистка просроченных броней
@@ -47,6 +47,7 @@ baby_domik_bot/
 │   │   +-- main_hl.py          # Стартовые команды (/start, /help)
 │   │   +-- common_hl.py        # Общие обработчики
 │   │   +-- afisha_hl.py        # Афиша спектаклей
+│   │   +-- event_materials_hl.py # Материалы спектаклей: список, загрузка, удаление
 │   │   +-- profile_hl.py       # Профиль пользователя (CRUD участников, ~400 строк; tickets-функции ре-экспортирует из tickets_user)
 │   │   +-- tickets_user.py     # Клиентский просмотр билетов /tickets (список, детали, чек, ~370 строк)
 │   │   +-- support_hl.py       # Админская панель: CRUD спектаклей, билетов, промо
@@ -77,7 +78,7 @@ baby_domik_bot/
 │   │   +-- email_hl.py         # Валидация и сохранение email покупателя
 │   │   +-- offer_hl.py         # Офферы
 │   │   +-- list_wait_hl.py     # Лист ожидания
-│   │   +-- migration_admin_hl.py # Админские миграции
+│   │   +-- migration_admin_hl.py # Общая логика переноса из tickets_admin
 │   │   +-- error_hl.py         # Обработка ошибок
 │   │   +-- receipt_hl.py       # Админская команда /receipt, отправка чека клиенту
 │   │   +-- schedule_sync_hl.py # Результаты выгрузки расписания (бот)
@@ -103,6 +104,7 @@ baby_domik_bot/
 │   │   +-- profile_conv_hl.py  # Диалог /profile (включая вложенный просмотр билетов)
 │   │   +-- tickets_conv_hl.py  # Диалог /tickets (клиентский, список билетов)
 │   │   +-- tickets_admin_conv_hl.py # Диалог /tickets_admin (админский, импортирует логику из handlers/tickets_admin/)
+│   │   +-- event_materials_conv_hl.py # Диалог загрузки и форматированного текста материалов
 │   │   +-- reserve_common_hl.py  # Общие состояния бронирования
 │   │   L-- *_conv_hl.py        # Состояния и переходы для сложных диалогов
 │   │
@@ -136,12 +138,15 @@ baby_domik_bot/
 │   +-- home.html               # Главная страница
 │   +-- custom_events.html      # Заказные мероприятия
 │   +-- studio.html             # Студия
+│   +-- rules.html              # Правила и договорные условия
+│   +-- useful_information.html # Информация о посещении и FAQ
 │   L-- ...                     # Афиша, события и др.
 │
 +-- static/                     # СТАТИЧЕСКИЕ ФАЙЛЫ
 │   +-- css/
 │   │   L-- site.css            # Стили веб-интерфейса
-│   L-- img/                    # Изображения
+│   L-- img/
+│       L-- event-materials/    # Загруженные изображения материалов спектаклей
 │
 +-- test/                       # ТЕСТЫ (pytest, 728 тестов, 30 файлов)
 │   +-- conftest.py             # Общие фикстуры: DB, Telegram, FastAPI моки
@@ -207,6 +212,20 @@ YooKassa → POST /yookassa (FastAPI)
   → NATS (тема sales_report)
   → sales_hl.py → Отчёт админам
 ```
+
+#### 2.5 Материалы спектакля
+
+```
+Админ → /settings → База данных → Репертуар → спектакль → Материалы
+  → event_materials_hl.py / event_materials_conv_hl.py
+  → PostgreSQL (theater_event_materials, theater_events.materials_footer_text)
+  → static/img/event-materials/
+
+Посетитель → GET /event/{id} → pages.py → Jinja2 event_details.html
+  → карусель, окно полного описания и полноэкранный просмотр изображения
+```
+
+Подробности управления и формата текста: [`docs/EVENT_MATERIALS.md`](EVENT_MATERIALS.md).
 
 ---
 
@@ -347,6 +366,7 @@ YooKassa → POST /yookassa (FastAPI)
 
 #### 6.7. YooKassa
 - `create_param_payment(...)` (`src\api\yookassa_connect.py`) формирует запрос платежа; `payment_method_type` по умолчанию — `sbp`, тип подтверждения — `redirect` с `return_url=URL_BOT`.
+- В Telegram-бронировании (`src\handlers\sub_hl.py`) до первого `Payment.create` сохраняется контекст попытки: `ticket_ids`, payload и idempotency key. Идентичный повтор после неопределённого сетевого результата использует прежние билеты и ключ; локальная ошибка email повторяет запрос в рамках той же попытки после обновления email билетов. Подтверждённый HTTP 400 с отказом email начинает новую попытку с новым ключом и свежими билетами, оставляя прежние билеты `CREATED` до автоматической отмены через 30 минут. Маршрут recovery в `src\conv_hl\reserve_conv_hl.py` включается только для помеченной попытки и не меняет обычный сбор email.
 - `fetch_payment_receipts(payment_id, timeout)` (`src\api\yookassa_connect.py`) — асинхронная обёртка `Receipt.list` через `asyncio.to_thread` + `wait_for(10s)`.
 - `build_ofd_url(fn, fp, i)` (`src\api\yookassa_connect.py`) — формирует публичную ссылку OFD по фискальным данным.
 - Обработка вебхука (`src\handlers\hooks\yookassa_hl.py`):
@@ -367,8 +387,12 @@ YooKassa → POST /yookassa (FastAPI)
 - Команда выгрузки расписания: `/sync_schedule [event_id]` (только админы). Фиксирует срез накопленных правок, запрашивает подтверждение и публикует задачу в NATS `gspread`.
 - При выгрузке проверяются конфликты со значениями в Google Таблице: конфликтующие сеансы не перезаписываются и требуют ручного разрешения.
 - Обратный импорт `/update_schedule_event_data` защищает сеансы с несинхронизированными/конфликтными правками в боте от затирания.
-- Пользователь может посмотреть свои билеты через `/tickets` (открыта всем, отдельный диалог `tickets_conv_hl.py`, логика `profile_hl.py::show_tickets`).
-- Администратор управляет билетами через `/tickets_admin` (`tickets_admin_conv_hl.py`): поиск по пользователю/билету, карточка с кнопками (статус, email, телефон, примечание, базовый, покупатель). Кнопка «Отменить» обрабатывается в общем `main_hl.cancel` веткой `tickets_admin`.
+- Пользователь может посмотреть свои билеты через `/tickets` (открыта всем, отдельный диалог `tickets_conv_hl.py`, логика `handlers/tickets_user.py::show_tickets`). При входе по самой команде `show_tickets` инициализирует диалог до использования сохранённого маркера workflow, поэтому устаревший `command='reserve'` заменяется на `tickets`; последующий callback выбора билета не запускает проверку бронирования из-за старого маркера.
+- Конкурирующие диалоги зарегистрированы в разных группах: публичный `/reserve` — в группе `0`, административный `/tickets_admin` — в группе `1` (`src\setup_bot_handlers.py`). `guard_message_handlers` в `src\conv_hl\common_conv_hl.py` оборачивает текстовые `MessageHandler` с общим фильтром: известная команда другого workflow завершает старый callback через `ConversationHandler.END`, не очищая контекст нового workflow, после чего обновление может обработать следующая группа.
+- Guard маршрутизации применяется только к текстовым `MessageHandler`; пересекающиеся `CallbackQueryHandler` этим механизмом не защищены и могут совпасть в нескольких активных workflow.
+- Администратор управляет билетами через `/tickets_admin` (`tickets_admin_conv_hl.py`): поиск по пользователю/билету, карточка с действиями, создание и перенос. Создание требует grants `tickets_admin` + `reserve_admin`, перенос — `tickets_admin` + `migration_admin`; последние два — grants операций, а `/reserve_admin` и `/migration_admin` не зарегистрированы как команды. Кнопка «Отменить» обрабатывается в общем `main_hl.cancel` веткой `tickets_admin`.
+- Создание билета из `/tickets_admin` переиспользует шаги оплаты бронирования, включая продолжение онлайн-оплаты, промокод и обработку подтверждающих файлов; callbacks и ввод этого пути обрабатываются самим админским диалогом. Активный ввод `tickets_admin` пропускается общим feedback-handler, а публичный `/reserve` не принимает его payment-callback-и. После успешного создания сообщение прогресса обновляется, и открывается карточка нового билета.
+- Публичный `get_email` принимает только точные режимы `reserve` и `studio`. Известный маркер другого workflow завершает callback без очистки контекста; отсутствующий или неподдерживаемый режим сообщает о необходимости начать сценарий заново, очищает контекст и завершает диалог до обновления email и запросов билета/сеанса.
 
 #### 6.9. Timeweb
 - Запрос: `GET https://api.timeweb.cloud/api/v1/account/finances` с `Authorization: Bearer <timeweb.token>`.

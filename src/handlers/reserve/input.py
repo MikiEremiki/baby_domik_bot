@@ -1,56 +1,206 @@
 import logging
 
+from faststream.exceptions import FastStreamException
+from nats.errors import Error as NatsError
 from sulguk import transform_html
 from telegram import (
-    Update, InlineKeyboardMarkup, InlineKeyboardButton,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Update,
 )
-from telegram.error import TimedOut, NetworkError, BadRequest
-from telegram.ext import (
-    ContextTypes, ConversationHandler, ApplicationHandlerStop)
 from telegram.constants import ChatAction
+from telegram.error import BadRequest, NetworkError, TimedOut
+from telegram.ext import ContextTypes, ConversationHandler
 
-from api.gspread_pub import (
-    publish_write_client_list_waiting)
-
+from api.googlesheets import write_client_list_waiting
+from api.gspread_pub import publish_write_client_list_waiting
 from db import db_postgres
 from handlers.common_hl import validate_phone_or_request
+from handlers.email_hl import retry_get_email
 from handlers.reserve.common import (
-    get_child_text_and_reply,
-    send_msg_get_child, send_msg_get_phone,
     _update_children,
+    get_child_text_and_reply,
+    send_msg_get_child,
+    send_msg_get_phone,
 )
-from handlers.email_hl import check_email_and_update_user, retry_get_email
 from handlers.reserve.payment import show_reservation_summary
 from handlers.sub_hl import (
+    PAYMENT_ATTEMPT_KEY,
+    PAYMENT_EMAIL_RECOVERY_KEY,
+    create_and_send_payment,
+    is_valid_payment_email_recovery_context,
     request_phone_number,
-    send_breaf_message, send_message_about_list_waiting,
+    retry_payment_with_email,
+    send_breaf_message,
+    send_message_about_list_waiting,
 )
-from api.googlesheets import write_client_list_waiting
+from permissions import PermissionBackendError, can_operation, can_or_false
+from settings.settings import (
+    ADMIN_GROUP,
+    COMMAND_DICT,
+    KNOWN_WORKFLOW_COMMANDS,
+)
 from utilities.utl_check import (
     check_available_ticket_by_free_seat,
-    check_entered_command
+    is_admin_workflow,
 )
+from utilities.utl_context import clean_context_on_end_handler
 from utilities.utl_func import (
-    set_back_context,
     build_show_list_text,
+    set_back_context,
 )
 from utilities.utl_kbd import (
     add_btn_back_and_cancel,
+    create_kbd_edit_children,
+    create_phone_confirm_btn,
     create_replay_markup,
     remove_intent_id,
-    create_phone_confirm_btn, create_kbd_edit_children,
 )
 from utilities.utl_text import check_email
 from utilities.utl_tg import is_not_modified
-from permissions import can_or_false
-from settings.settings import (
-    ADMIN_GROUP, COMMAND_DICT,
-)
 
 reserve_hl_logger = logging.getLogger('bot.reserve_hl')
+PUBLIC_EMAIL_MODES = {
+    'reserve': False,
+    'studio': True,
+}
+
+
+async def _ensure_payment_email_recovery_context(update, context):
+    user_data = context.user_data
+    command = user_data.get('command')
+    if (
+            command not in PUBLIC_EMAIL_MODES
+            or not is_valid_payment_email_recovery_context(user_data)
+    ):
+        await update.effective_chat.send_message(
+            'Не удалось безопасно продолжить попытку оплаты. '
+            'Обратитесь к администратору; не создавайте новую бронь.')
+        user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+        return False
+    return True
+
+
+async def _extract_payment_recovery_email_input(update):
+    query = update.callback_query
+    if query:
+        try:
+            await query.answer()
+        except TimedOut as e:
+            reserve_hl_logger.error(e)
+        _, callback_data = remove_intent_id(query.data)
+        if callback_data.startswith('email_confirm|'):
+            return callback_data.split('|', maxsplit=1)[1]
+        return None
+    return update.effective_message.text
+
+
+async def _request_payment_recovery_email(update, context, message):
+    await update.effective_chat.send_message(message)
+    context.user_data['STATE'] = 'EMAIL'
+    return 'EMAIL'
+
+
+def _is_rejected_payment_recovery_email(email, user_data):
+    rejected_email = user_data[PAYMENT_EMAIL_RECOVERY_KEY].get(
+        'rejected_email')
+    return (
+        isinstance(rejected_email, str)
+        and email == rejected_email.strip().lower()
+    )
+
+
+async def _validate_payment_recovery_email(update, context):
+    email_input = await _extract_payment_recovery_email_input(update)
+    if not isinstance(email_input, str):
+        return None, await _request_payment_recovery_email(
+            update,
+            context,
+            'Введите новый email текстом, чтобы продолжить оплату.',
+        )
+
+    email = email_input.strip().lower()
+    if not check_email(email):
+        return None, await _request_payment_recovery_email(
+            update, context, 'Неверный формат email. Введите другой адрес:')
+
+    if _is_rejected_payment_recovery_email(email, context.user_data):
+        return None, await _request_payment_recovery_email(
+            update,
+            context,
+            'Платежная система отклонила этот адрес. Введите другой email:',
+        )
+    return email, None
+
+
+async def _save_payment_recovery_email(update, context, email):
+    reserve_user_data = context.user_data['reserve_user_data']
+    await db_postgres.update_user(
+        session=context.session,
+        user_id=update.effective_user.id,
+        email=email,
+    )
+    reserve_user_data['buyer_email'] = email
+
+
+async def _continue_payment_after_email_recovery(update, context, email):
+    user_data = context.user_data
+    payment_attempt = user_data[PAYMENT_ATTEMPT_KEY]
+    reserve_user_data = user_data['reserve_user_data']
+    if payment_attempt.get('last_error') == 'http_400':
+        user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+        user_data.pop(PAYMENT_ATTEMPT_KEY, None)
+        reserve_user_data.pop('ticket_ids', None)
+        reserve_user_data['changed_seat'] = False
+        return await create_and_send_payment(update, context)
+
+    for ticket_id in payment_attempt['ticket_ids']:
+        await db_postgres.update_ticket(
+            context.session, ticket_id, email=email)
+
+    message = await update.effective_chat.send_message(
+        'Email обновлён. Формирую ссылку на оплату...')
+    return await retry_payment_with_email(
+        update, context, message, email)
+
+
+def _finish_payment_email_recovery(context, state):
+    user_data = context.user_data
+    if state is None:
+        state = 'PAID'
+    if state == 'PAID':
+        user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+    user_data['STATE'] = state
+    return state
+
+
+async def recover_payment_email(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
+    if not await _ensure_payment_email_recovery_context(update, context):
+        return ConversationHandler.END
+
+    email, state = await _validate_payment_recovery_email(update, context)
+    if state is not None:
+        return state
+
+    await _save_payment_recovery_email(update, context, email)
+    state = await _continue_payment_after_email_recovery(
+        update, context, email)
+    return _finish_payment_email_recovery(context, state)
 
 
 async def get_email(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
+    command = context.user_data.get('command')
+    if not isinstance(command, str) or command not in PUBLIC_EMAIL_MODES:
+        if isinstance(command, str) and command in KNOWN_WORKFLOW_COMMANDS:
+            return ConversationHandler.END
+
+        await update.effective_chat.send_message(
+            'Не удалось определить режим текущего бронирования. '
+            'Запустите сценарий заново командой /reserve или /studio.')
+        await clean_context_on_end_handler(reserve_hl_logger, context)
+        return ConversationHandler.END
+
+    only_child = PUBLIC_EMAIL_MODES[command]
     query = update.callback_query
     reserve_user_data = context.user_data['reserve_user_data']
     if query:
@@ -115,21 +265,10 @@ async def get_email(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
         context.session, schedule_event_id)
     context.session.add(schedule_event)
     await context.session.refresh(schedule_event)
-    theater_event = await db_postgres.get_theater_event(context.session,
-                                                        schedule_event.theater_event_id)
+    await db_postgres.get_theater_event(context.session,
+                                        schedule_event.theater_event_id)
     type_event = await db_postgres.get_type_event(context.session,
                                                   schedule_event.type_event_id)
-
-    check_command = check_entered_command(context, 'reserve')
-    only_child = None
-    if check_command:
-        only_child = False
-    check_command = check_entered_command(context, 'studio')
-    if check_command:
-        only_child = True
-    if only_child is None:
-        reserve_hl_logger.error(f'{only_child=}')
-        raise ApplicationHandlerStop
 
     check_ticket = check_available_ticket_by_free_seat(
         schedule_event,
@@ -146,7 +285,7 @@ async def get_email(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
         text = f'{update.effective_message.text}\n\nДа'
         entities = update.effective_message.entities
         await query.edit_message_text(text, entities=entities)
-    if check_command and not check_ticket:
+    if command == 'studio' and not check_ticket:
         await message.delete()
         await send_message_about_list_waiting(update, context)
 
@@ -250,11 +389,15 @@ async def _is_admin_mode(
 ) -> bool:
     """Проверяет, является ли текущая сессия административной."""
     command = context.user_data.get('command', '')
-    if '_admin' not in command:
+    if not is_admin_workflow(command):
         return False
     try:
-        return await can_or_false(user_id, 'RESERVE_ADMIN', context.session)
-    except Exception:
+        if command in {'tickets_admin:create', 'reserve_admin'}:
+            return await can_operation(
+                user_id, 'reserve_admin', context.session)
+        return await can_or_false(
+            user_id, 'migration_admin', context.session)
+    except PermissionBackendError:
         return False
 
 
@@ -612,10 +755,7 @@ async def get_children(
             reserve_hl_logger.error(e)
         data = query.data
 
-        if (
-                data.startswith('CHLD_EDIT') or
-                data.startswith('CHLD_DEL') or data == 'CHLD_ADD'
-        ):
+        if data.startswith(('CHLD_EDIT', 'CHLD_DEL')) or data == 'CHLD_ADD':
             return await _handle_chld_edit_callback(update, context)
 
         if data.startswith('CHLD_') or data == 'Далее':
@@ -734,7 +874,7 @@ async def get_children(
                 has_phone = (reserve_user_data
                              .get('client_data', {})
                              .get('phone'))
-                if has_phone and (('_admin' in command) or (mode == 'PHONE')):
+                if has_phone and (is_admin_workflow(command) or mode == 'PHONE'):
                     phone = reserve_user_data['client_data']['phone']
                     # Ищем взрослого по телефону
                     parent_id = await db_postgres.get_adult_person_id_by_phone(
@@ -773,7 +913,7 @@ async def get_children(
             selected_children = reserve_user_data.get('selected_children', [])
             limit = chose_base_ticket.quality_of_children
             command = context.user_data.get('command', '')
-            is_admin = '_admin' in command
+            is_admin = is_admin_workflow(command)
             mode = reserve_user_data.get('child_filter_mode', 'PHONE')
 
             # Считаем количество телефонов у пользователя
@@ -1093,9 +1233,9 @@ async def _publish_write_client_list_waiting(sheet_id_domik,
     }
     try:
         await publish_write_client_list_waiting(sheet_id_domik, ctx)
-    except Exception as e:
+    except (FastStreamException, NatsError, OSError, TimeoutError):
         reserve_hl_logger.exception(
-            f"Failed to publish gspread task, fallback to direct call: {e}")
+            'Failed to publish gspread task, fallback to direct call')
         await write_client_list_waiting(sheet_id_domik, ctx)
 
 

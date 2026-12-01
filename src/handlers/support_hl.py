@@ -521,7 +521,7 @@ async def theater_event_select(
     return await _paginated_select(
         update, context, res,
         'Список репертуара',
-        lambda row: f'• ID {row.id}: {row.name}\n',
+        lambda row: f'• ID {row.id}: {row.name}<br>',
         'theater_event_select',
         page,
         filters=filters,
@@ -852,15 +852,51 @@ async def event_type_select(
     )
 
 
-async def theater_event_update_start(update: Update, _context: 'ContextTypes.DEFAULT_TYPE'):
+async def theater_event_update_start(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
     query = update.callback_query
     await query.answer()
-    await query.edit_message_text(
-        "Редактирование репертуара через мастер пока не реализовано. Давайте уточним, какие поля нужно менять?",
-        reply_markup=InlineKeyboardMarkup([
-            add_btn_back_and_cancel(postfix_for_cancel='settings', add_back_btn=True, postfix_for_back='3')
-        ])
-    )
+    data = query.data or ""
+    match = re.search(r'^theater_event_edit_(\d+)$', data)
+    if not match:
+        await query.edit_message_text("Не удалось определить спектакль.")
+        return 3
+    theater_event_id = int(match.group(1))
+
+    event = await db_postgres.get_theater_event(context.session, theater_event_id)
+    if event is None:
+        await query.edit_message_text("Спектакль не найден.")
+        return 3
+
+    text = f"<b>{event.name}</b><br><br>"
+    if event.note:
+        text += f"{event.note}<br><br>"
+    text += "Выберите действие:"
+
+    keyboard = [
+        [InlineKeyboardButton(text="📎 Материалы", callback_data=f"event_materials_list_{theater_event_id}")],
+        add_btn_back_and_cancel(postfix_for_cancel='settings', add_back_btn=True, postfix_for_back='3'),
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    rendered_text = transform_html(text)
+    try:
+        await query.edit_message_text(
+            rendered_text.text,
+            entities=rendered_text.entities,
+            reply_markup=reply_markup,
+            parse_mode=None,
+        )
+    except BadRequest:
+        try:
+            await query.delete_message()
+        except BadRequest:
+            pass
+        if query.message.chat is not None:
+            await query.message.chat.send_message(
+                text=rendered_text.text,
+                entities=rendered_text.entities,
+                reply_markup=reply_markup,
+                parse_mode=None,
+            )
     return 3
 
 

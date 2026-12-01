@@ -1,10 +1,11 @@
-from sulguk import transform_html, RenderResult
+from sulguk import RenderResult, transform_html
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.ext import ContextTypes, ConversationHandler
 
 from db import BaseTicket, db_postgres
 from handlers.sub_hl import processing_successful_payment
-from permissions import can_or_false
+from permissions import can_operation, can_or_false
+from utilities.utl_check import is_admin_workflow
 from utilities.utl_func import set_back_context
 from utilities.utl_kbd import (
     add_btn_back_and_cancel,
@@ -83,7 +84,7 @@ async def get_child_text_and_reply(
             text += '<i>Показаны все ваши дети</i><br><br>'
 
         command = context.user_data.get('command', '')
-        is_admin = '_admin' in command
+        is_admin = is_admin_workflow(command)
 
         phone_count = await db_postgres.count_adult_phones(
             context.session, update.effective_user.id)
@@ -246,9 +247,17 @@ async def _update_children(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # Admin mode: только для фактической админ-команды с проверкой прав
     is_admin = False
-    if '_admin' in command:
+    if is_admin_workflow(command):
         try:
-            is_admin = await can_or_false(user_id, 'RESERVE_ADMIN', context.session)
+            if command in {'tickets_admin:create', 'reserve_admin'}:
+                is_admin = await can_operation(
+                    user_id, 'reserve_admin', context.session)
+            elif command == 'tickets_admin:migration':
+                is_admin = await can_operation(
+                    user_id, 'migration_admin', context.session)
+            else:
+                is_admin = await can_or_false(
+                    user_id, command, context.session)
         except Exception:
             is_admin = False
 

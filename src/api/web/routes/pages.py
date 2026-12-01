@@ -39,6 +39,16 @@ async def show_studio(request: Request):
     return _render_static_page(request, 'studio.html')
 
 
+@router.get('/rules')
+async def show_rules(request: Request):
+    return _render_static_page(request, 'rules.html')
+
+
+@router.get('/useful-information')
+async def show_useful_information(request: Request):
+    return _render_static_page(request, 'useful_information.html')
+
+
 @router.get('/afisha')
 async def show_afisha(
     request: Request,
@@ -298,10 +308,26 @@ async def show_event_details(
         'id': e.id,
         'title': e.name,
         'description': e.note or '',
+        'materials_footer_text': (
+            e.materials_footer_text
+            if isinstance(getattr(e, 'materials_footer_text', None), str)
+            else ''
+        ),
         'duration': e.duration.strftime('%H:%M') if e.duration else '',
         'age': f'{e.min_age_child}+',
         'sessions': sessions,
     }
+
+    # Materials carousel data
+    materials = []
+    if e.materials:
+        for m in sorted(e.materials, key=lambda material: (material.sort_order, material.id)):
+            materials.append({
+                'id': m.id,
+                'title': m.title,
+                'description': m.description,
+                'image_url': m.image_url,
+            })
 
     t_render0 = time.perf_counter()
     response = templates.TemplateResponse(
@@ -312,6 +338,7 @@ async def show_event_details(
             'sessions': sessions,
             'current_place_id': place_id,
             'places_footnotes': places_footnotes,
+            'materials': materials,
         },
     )
     if hasattr(request.state, 'timings'):

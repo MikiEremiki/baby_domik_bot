@@ -6,7 +6,7 @@ from .models import (User, Person, Child, Ticket, TypeEvent, TheaterEvent,
                      TelegramUpdate, BotSettings, UserStatus, FeedbackTopic,
                      FeedbackMessage, SpecialTicketPrice, Place, Afisha,
                      ScheduleSyncRun, ScheduleChange, AutoSending,
-                     AutoSendingDelivery, UserCommandAccess)
+                     AutoSendingDelivery, UserCommandAccess, TheaterEventMaterial)
 
 __all__ = [
     'Adult',
@@ -32,6 +32,7 @@ __all__ = [
     'SpecialTicketPrice',
     'TelegramUpdate',
     'TheaterEvent',
+    'TheaterEventMaterial',
     'Ticket',
     'TypeEvent',
     'User',

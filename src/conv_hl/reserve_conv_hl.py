@@ -1,16 +1,61 @@
 from telegram.ext import (
-    ConversationHandler, CommandHandler, MessageHandler, CallbackQueryHandler,
+    CallbackQueryHandler,
+    CommandHandler,
+    ConversationHandler,
+    MessageHandler,
     filters,
 )
 from telegram.ext.filters import Text
 
-from handlers import reserve_hl, main_hl, offer_hl, ticket_hl
 from conv_hl import (
-    handlers_event_selection, handlers_client_data_selection,
-    cancel_callback_handler, back_callback_handler,
-    F_text_and_no_command, common_fallbacks
+    F_text_and_no_command,
+    back_callback_handler,
+    build_conversation_handler,
+    cancel_callback_handler,
+    common_fallbacks,
+    guard_message_handlers,
+    handlers_client_data_selection,
+    handlers_event_selection,
+)
+from handlers import main_hl, offer_hl, reserve_hl, ticket_hl
+from handlers.reserve.input import recover_payment_email
+from handlers.sub_hl import (
+    PAYMENT_EMAIL_RECOVERY_KEY,
+    resume_payment_email_recovery,
 )
 from settings.settings import COMMAND_DICT
+
+
+async def _confirm_go_pay(update, context):
+    if context.user_data.get(PAYMENT_EMAIL_RECOVERY_KEY):
+        await update.callback_query.answer()
+        return await resume_payment_email_recovery(update, context)
+
+    command = context.user_data.get('command', '')
+    if isinstance(command, str) and command.startswith('tickets_admin'):
+        return ConversationHandler.END
+    return await reserve_hl.confirm_go_pay(update, context)
+
+
+def _guard_admin_payment_handler(handler_name):
+    async def guarded_handler(update, context):
+        command = context.user_data.get('command', '')
+        if isinstance(command, str) and command.startswith('tickets_admin'):
+            return ConversationHandler.END
+        return await getattr(reserve_hl, handler_name)(update, context)
+
+    return guarded_handler
+
+
+async def _email_input(update, context):
+    if context.user_data.get(PAYMENT_EMAIL_RECOVERY_KEY):
+        return await recover_payment_email(update, context)
+    return await reserve_hl.get_email(update, context)
+
+
+async def _email_back(update, context):
+    return await main_hl.back(update, context)
+
 
 states = {
     'TICKET': [
@@ -22,6 +67,7 @@ states = {
         CallbackQueryHandler(main_hl.back, pattern='^Назад-MONTH'),
         CallbackQueryHandler(main_hl.back, pattern='^Назад-MODE'),
         CallbackQueryHandler(main_hl.back, pattern='^Назад-REP_GROUP'),
+        back_callback_handler,
         CallbackQueryHandler(ticket_hl.get_ticket, pattern='^TICKET'),
         CallbackQueryHandler(reserve_hl.write_list_of_waiting, pattern=r'^CHOOSING\|WAIT'),
     ],
@@ -32,31 +78,38 @@ states = {
     ],
     'EMAIL': [
         cancel_callback_handler,
-        CallbackQueryHandler(main_hl.back, pattern='^Назад-TICKET'),
-        CallbackQueryHandler(reserve_hl.get_email, pattern='email_confirm'),
-        MessageHandler(F_text_and_no_command, reserve_hl.get_email),
+        CallbackQueryHandler(_email_back, pattern='^Назад-TICKET'),
+        CallbackQueryHandler(
+            _email_back, pattern='^Назад-CONFIRM_RESERVATION'),
+        back_callback_handler,
+        CallbackQueryHandler(_email_input, pattern=r'.*email_confirm'),
+        MessageHandler(F_text_and_no_command, _email_input),
     ],
     'PAID': [
         cancel_callback_handler,
-        CallbackQueryHandler(reserve_hl.confirm_payment, pattern='^confirm_payment$'),
-        CallbackQueryHandler(reserve_hl.processing_successful_notification, pattern='Next'),
+        CallbackQueryHandler(
+            _guard_admin_payment_handler('confirm_payment'),
+            pattern='^confirm_payment$'),
+        CallbackQueryHandler(
+            _guard_admin_payment_handler('processing_successful_notification'),
+            pattern='Next'),
         MessageHandler(
             filters.PHOTO | filters.Document.ALL,
-            reserve_hl.forward_photo_or_file
+            _guard_admin_payment_handler('forward_photo_or_file')
         ),
     ],
     'WAIT_RECEIPT': [
         cancel_callback_handler,
         MessageHandler(
             filters.PHOTO | filters.Document.ALL,
-            reserve_hl.handle_receipt_file
+            _guard_admin_payment_handler('handle_receipt_file')
         ),
     ],
     'WAIT_DOCUMENT': [
         cancel_callback_handler,
         MessageHandler(
             filters.PHOTO | filters.Document.ALL,
-            reserve_hl.handle_certificate_file
+            _guard_admin_payment_handler('handle_certificate_file')
         ),
     ],
     'LIST_MODE': [
@@ -105,10 +158,10 @@ states = {
     'CONFIRM_RESERVATION': [
         cancel_callback_handler,
         CallbackQueryHandler(main_hl.back, pattern='^Назад-CHILDREN'),
-        CallbackQueryHandler(reserve_hl.confirm_go_pay, pattern='^PAY$'),
-        CallbackQueryHandler(reserve_hl.retry_payment, pattern='^retry_payment$'),
-        CallbackQueryHandler(reserve_hl.confirm_admin_reserved, pattern='^RESERVE_WITHOUT_PAY$'),
-        CallbackQueryHandler(reserve_hl.confirm_admin_without_payment, pattern='^CONFIRM_WITHOUT_PAY$'),
+        CallbackQueryHandler(_confirm_go_pay, pattern='^PAY$'),
+        CallbackQueryHandler(
+            _guard_admin_payment_handler('retry_payment'),
+            pattern='^retry_payment$'),
         CallbackQueryHandler(reserve_hl.reset_promo, pattern='^RESET_PROMO$'),
         CallbackQueryHandler(reserve_hl.ask_promo_code, pattern='^PROMO$'),
         CallbackQueryHandler(reserve_hl.apply_option_promo, pattern='^PROMO_OPTION'),
@@ -120,21 +173,38 @@ states = {
     ],
 }
 
-for key in handlers_event_selection.keys():
+for key in handlers_event_selection:
     states[key] = handlers_event_selection[key]
-for key in handlers_client_data_selection.keys():
+for key in handlers_client_data_selection:
     states[key] = handlers_client_data_selection[key]
 
+states = guard_message_handlers(
+    states,
+    {
+        'EMAIL': ('reserve', 'studio'),
+        'EVENT_BY_ID': ('reserve', 'studio', 'list'),
+        'PHONE_FOR_WAITING': ('reserve', 'studio'),
+        'PROMOCODE_INPUT': ('reserve', 'studio'),
+        'FORMA': ('reserve', 'studio'),
+        'PHONE': ('reserve', 'studio'),
+        'CHILDREN': ('reserve', 'studio'),
+    },
+    allow_unrecognized_states={'EMAIL'},
+)
 
-reserve_conv_hl = ConversationHandler(
+
+reserve_conv_hl = build_conversation_handler(
     entry_points=[
         CommandHandler(COMMAND_DICT['RESERVE'][0], reserve_hl.choice_mode),
         CommandHandler(COMMAND_DICT['LIST'][0], reserve_hl.choice_list_mode),
-        CallbackQueryHandler(reserve_hl.processing_successful_notification, pattern='Next'),
+        CallbackQueryHandler(
+            _guard_admin_payment_handler('processing_successful_notification'),
+            pattern='Next'),
     ],
     states=states,
     fallbacks=common_fallbacks,
     name='reserve',
     persistent=True,
-    allow_reentry=True
+    allow_reentry=True,
+    per_message=False,
 )

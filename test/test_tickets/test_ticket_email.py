@@ -10,9 +10,8 @@ Covers:
 - handle_email_input validation flow
 - handle_email_confirm_callback email extraction from callback_data
 """
-from unittest.mock import AsyncMock, MagicMock, patch
-
 import asyncio
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from db.models import Ticket
 from utilities.utl_text import check_email
@@ -43,6 +42,7 @@ def test_check_email_case_insensitive():
 def test_create_email_confirm_btn_includes_email_in_callback(monkeypatch):
     """create_email_confirm_btn puts email in callback_data as 'email_confirm|{email}'."""
     import asyncio
+
     from utilities import utl_kbd
 
     async def _run():
@@ -61,6 +61,7 @@ def test_create_email_confirm_btn_includes_email_in_callback(monkeypatch):
 def test_create_email_confirm_btn_no_email_returns_none():
     """create_email_confirm_btn returns None button when email is None."""
     import asyncio
+
     from utilities import utl_kbd
 
     async def _run():
@@ -74,6 +75,7 @@ def test_create_email_confirm_btn_no_email_returns_none():
 def test_create_ticket_passes_email(monkeypatch):
     """db_postgres.create_ticket passes email param to Ticket constructor."""
     import asyncio
+
     from db import db_postgres
 
     async def _run():
@@ -113,6 +115,7 @@ def test_create_ticket_passes_email(monkeypatch):
 def test_create_ticket_without_email_defaults_none(monkeypatch):
     """db_postgres.create_ticket without email passes None."""
     import asyncio
+
     from db import db_postgres
 
     async def _run():
@@ -151,6 +154,7 @@ def test_create_ticket_without_email_defaults_none(monkeypatch):
 def test_create_booking_ticket_normalizes_email(monkeypatch):
     """db_postgres.create_booking_ticket normalizes email with strip+lower."""
     import asyncio
+
     from db import db_postgres
 
     async def _run():
@@ -191,7 +195,7 @@ def test_create_booking_ticket_normalizes_email(monkeypatch):
         monkeypatch.setattr(db_postgres, 'Adult', fake_adult)
         monkeypatch.setattr(db_postgres, 'Child', fake_child)
 
-        ticket = await db_postgres.create_booking_ticket(
+        await db_postgres.create_booking_ticket(
             fake_session,
             base_ticket_id=1,
             schedule_event_id=1,
@@ -217,6 +221,7 @@ def test_create_booking_ticket_normalizes_email(monkeypatch):
 def test_create_booking_ticket_notes_contains_email(monkeypatch):
     """db_postgres.create_booking_ticket stores email in notes."""
     import asyncio
+
     from db import db_postgres
 
     async def _run():
@@ -272,6 +277,7 @@ def test_create_booking_ticket_notes_contains_email(monkeypatch):
 def test_create_transferred_ticket_inherits_email(monkeypatch):
     """db_postgres.create_transferred_ticket copies email from original ticket."""
     import asyncio
+
     from db import db_postgres
 
     async def _run():
@@ -294,7 +300,7 @@ def test_create_transferred_ticket_inherits_email(monkeypatch):
 
         monkeypatch.setattr(db_postgres, 'Ticket', fake_ticket)
 
-        ticket = await db_postgres.create_transferred_ticket(
+        await db_postgres.create_transferred_ticket(
             fake_session,
             original_ticket=original,
             base_ticket_id=1,
@@ -318,6 +324,7 @@ def test_create_transferred_ticket_inherits_email(monkeypatch):
 def test_create_transferred_ticket_inherits_none_email(monkeypatch):
     """db_postgres.create_transferred_ticket copies None email when original has no email."""
     import asyncio
+
     from db import db_postgres
 
     async def _run():
@@ -364,11 +371,15 @@ def test_create_transferred_ticket_inherits_none_email(monkeypatch):
 def test_handle_email_input_valid_email_returns_forma():
     """handle_email_input with valid email returns 'FORMA' state."""
     import asyncio
+
     from handlers import reserve_common_hl
 
     async def _run():
         # Mock the proceed_to_forma_step to return 'FORMA'
-        with patch.object(reserve_common_hl, 'proceed_to_forma_step', new_callable=AsyncMock) as mock_forma:
+        with patch.object(
+                reserve_common_hl,
+                'proceed_to_forma_step',
+                new_callable=AsyncMock) as mock_forma:
             mock_forma.return_value = 'FORMA'
 
             update = MagicMock()
@@ -393,10 +404,14 @@ def test_handle_email_input_valid_email_returns_forma():
 def test_handle_email_input_invalid_email_returns_email():
     """handle_email_input with invalid email returns 'EMAIL' state (re-prompt)."""
     import asyncio
+
     from handlers import reserve_common_hl
 
     async def _run():
-        with patch.object(reserve_common_hl, 'proceed_to_forma_step', new_callable=AsyncMock) as mock_forma:
+        with patch.object(
+                reserve_common_hl,
+                'proceed_to_forma_step',
+                new_callable=AsyncMock):
             update = MagicMock()
             update.effective_message.text = 'not-an-email'
             update.effective_chat.send_message = AsyncMock(return_value=MagicMock(message_id=43))
@@ -426,6 +441,7 @@ def test_handle_email_input_invalid_email_returns_email():
 def test_handle_email_confirm_callback_extracts_email():
     """handle_email_confirm_callback extracts email from callback_data and proceeds to FORMA."""
     import asyncio
+
     from handlers import reserve_common_hl
 
     async def _run():
@@ -456,6 +472,7 @@ def test_handle_email_confirm_callback_extracts_email():
 def test_handle_email_confirm_callback_no_email_falls_back():
     """handle_email_confirm_callback without email in callback_data falls back to manual input."""
     import asyncio
+
     from handlers import reserve_common_hl
 
     async def _run():
@@ -489,6 +506,7 @@ def test_handle_email_confirm_callback_no_email_falls_back():
 def test_handle_email_confirm_callback_invalid_email_falls_back():
     """handle_email_confirm_callback with invalid email falls back to manual input."""
     import asyncio
+
     from handlers import reserve_common_hl
 
     async def _run():
@@ -522,6 +540,7 @@ def test_handle_email_confirm_callback_invalid_email_falls_back():
 def test_confirm_go_pay_without_email_returns_email_state():
     """confirm_go_pay returns EMAIL state when buyer_email is missing."""
     import asyncio
+
     from handlers.reserve import payment
 
     async def _run():
@@ -557,6 +576,7 @@ def test_confirm_go_pay_without_email_returns_email_state():
 def test_confirm_go_pay_with_email_proceeds():
     """confirm_go_pay proceeds when buyer_email is present in reserve_user_data."""
     import asyncio
+
     from handlers.reserve import payment
 
     async def _run():
@@ -596,6 +616,7 @@ def test_confirm_go_pay_with_email_proceeds():
 def test_confirm_go_pay_fallback_to_user_profile_email():
     """confirm_go_pay falls back to user profile email when buyer_email not in reserve_user_data."""
     import asyncio
+
     from handlers.reserve import payment
 
     async def _run():
@@ -637,6 +658,7 @@ def test_confirm_go_pay_fallback_to_user_profile_email():
 def test_create_email_keyboard_with_email():
     """create_email_keyboard includes email_confirm button when email is present."""
     import asyncio
+
     from handlers import reserve_common_hl
 
     async def _run():
@@ -667,6 +689,7 @@ def test_create_email_keyboard_with_email():
 def test_create_email_keyboard_without_email():
     """create_email_keyboard has only back_and_cancel when email is None."""
     import asyncio
+
     from handlers import reserve_common_hl
 
     async def _run():
@@ -693,6 +716,7 @@ def test_create_email_keyboard_without_email():
 def test_email_normalization_strip_and_lower():
     """Email input is normalized with strip and lower in handle_email_input."""
     import asyncio
+
     from handlers import reserve_common_hl
 
     async def _run():
@@ -723,3 +747,24 @@ def test_email_normalization_strip_and_lower():
 
         loop.close()
     assert email == 'user@example.com'
+
+
+def test_update_ticket_changes_email_on_existing_ticket(monkeypatch):
+    from db import db_postgres
+
+    async def _run():
+        ticket = MagicMock(spec=Ticket)
+        ticket.email = 'old@example.com'
+        session = MagicMock()
+        session.get = AsyncMock(return_value=ticket)
+        session.commit = AsyncMock()
+
+        updated = await db_postgres.update_ticket(
+            session, 42, email='new@example.com')
+
+        session.get.assert_awaited_once_with(Ticket, 42)
+        session.commit.assert_awaited_once()
+        assert updated is ticket
+        assert ticket.email == 'new@example.com'
+
+    asyncio.run(_run())

@@ -13,24 +13,15 @@ async def clean_context_on_end_handler(logger, context):
     :param logger: Logger instance for logging the STATE value.
     :param context: telegram.ext ContextTypes.DEFAULT_TYPE (has user_data dict).
     """
-    if context.user_data.get('STATE', False):
+    if 'STATE' in context.user_data:
         logger.info(
             f'Обработчик завершился на этапе {context.user_data["STATE"]}')
         context.user_data.pop('STATE')
     else:
         logger.info('STATE не задан')
 
-    if context.user_data.get('command', False):
-        context.user_data.pop('command')
-    if context.user_data.get('common_data', False):
-        context.user_data.pop('common_data')
-    if context.user_data.get('birthday_user_data', False):
-        context.user_data.pop('birthday_user_data')
-    if context.user_data.get('reserve_user_data', False):
-        context.user_data.pop('reserve_user_data')
-    if context.user_data.get('reserve_admin_data', False):
-        context.user_data.pop('reserve_admin_data')
-    if context.user_data.get('editing_auto_sending', False):
-        context.user_data.pop('editing_auto_sending')
-    if context.user_data.get('new_auto_sending', False):
-        context.user_data.pop('new_auto_sending')
+    for key in (
+            'command', 'common_data', 'birthday_user_data',
+            'reserve_user_data', 'reserve_admin_data',
+            'editing_auto_sending', 'new_auto_sending'):
+        context.user_data.pop(key, None)

@@ -31,6 +31,7 @@ src/utilities/pickle/ud_ids/
 src/utilities/pickle/user_ids
 src/db/migrations/versions_*/
 /static/img/afisha/
+/static/img/event-materials/
 **/data/conversationbot*
 **/json_files/
 **/sql_files/

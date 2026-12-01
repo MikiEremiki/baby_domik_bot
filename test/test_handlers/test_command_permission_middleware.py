@@ -2,14 +2,17 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from telegram import Update, User, Chat, CallbackQuery, Message
+from telegram import CallbackQuery, Chat, Message, Update, User
 from telegram.ext import ApplicationHandlerStop
 
 from middleware import command_permission as cp
-from permissions import can
+from permissions import PermissionBackendError, can
 from settings.settings import (
-    ADMIN_ID, SETTINGS_SECTIONS, SETTINGS_PREFIX, SETTINGS_DATABASE_KEY,
     ACCESS_INTENT_ID,
+    ADMIN_ID,
+    SETTINGS_DATABASE_KEY,
+    SETTINGS_PREFIX,
+    SETTINGS_SECTIONS,
 )
 
 REGULAR = 999999999
@@ -37,6 +40,16 @@ def test_callback_to_command_ignores_foreign_intent_and_menu():
     assert cp._callback_to_command('db') is None
     assert cp._callback_to_command('other|place') is None
     assert cp._callback_to_command('') is None
+
+
+def test_transfer_callback_maps_to_both_required_permissions():
+    callback_data = 'ta:transfer:123'
+
+    assert cp._callback_to_command(callback_data) == 'tickets_admin'
+    assert cp._callback_required_permissions(callback_data) == (
+        ('command', 'tickets_admin'),
+        ('operation', 'migration_admin'),
+    )
 
 
 def test_callback_to_command_foreign_intent_access_returns_none():
@@ -119,6 +132,42 @@ def test_middleware_blocks_section_callback_without_grant():
 def test_middleware_allows_section_callback_with_grant():
     _, call = _run_middleware(REGULAR, 'db|place', {'settings:place'})
     asyncio.run(call())
+
+
+@pytest.mark.parametrize('granted', [
+    {'tickets_admin'},
+    {'reserve_admin'},
+])
+def test_create_ticket_callback_requires_both_grants(granted):
+    update, call = _run_middleware(REGULAR, 'ta:create', granted)
+    with pytest.raises(ApplicationHandlerStop):
+        asyncio.run(call())
+    assert update.callback_query.answer.called
+
+
+def test_create_ticket_callback_allows_both_grants():
+    _, call = _run_middleware(
+        REGULAR, 'ta:create', {'tickets_admin', 'reserve_admin'})
+    asyncio.run(call())
+
+
+def test_create_ticket_callback_fails_closed_when_permissions_unavailable():
+    middleware = _get_middleware()
+    update = _callback_update(REGULAR, 'ta:create')
+    context = MagicMock()
+    context.session = AsyncMock()
+
+    async def call():
+        with patch(
+                'permissions.get_user_access',
+                new_callable=AsyncMock,
+                side_effect=PermissionBackendError('database unavailable'),
+        ):
+            await middleware(update, context)
+
+    with pytest.raises(ApplicationHandlerStop):
+        asyncio.run(call())
+    assert update.callback_query.answer.call_args.kwargs['show_alert'] is True
 
 
 def test_middleware_blocks_access_screen_without_database_grant():
@@ -259,6 +308,47 @@ def test_middleware_allows_up_callback_with_grant():
     asyncio.run(call())
 
 
+@pytest.mark.parametrize(
+    ('granted', 'allowed'),
+    [
+        ({'tickets_admin', 'migration_admin'}, True),
+        ({'tickets_admin'}, False),
+        ({'migration_admin'}, False),
+        (set(), False),
+    ],
+)
+def test_transfer_callback_requires_both_grants(granted, allowed):
+    update, call = _run_middleware(REGULAR, 'ta:transfer:123', granted)
+
+    if allowed:
+        asyncio.run(call())
+    else:
+        with pytest.raises(ApplicationHandlerStop):
+            asyncio.run(call())
+        assert update.callback_query.answer.called
+
+
+def test_transfer_callback_operation_backend_error_fails_closed():
+    middleware = _get_middleware()
+    update = _callback_update(REGULAR, 'ta:transfer:123')
+    context = MagicMock()
+    context.session = AsyncMock()
+
+    async def _call():
+        with patch(
+                'middleware.command_permission.can',
+                new_callable=AsyncMock, return_value=True), \
+             patch(
+                'middleware.command_permission.can_operation',
+                new_callable=AsyncMock,
+                side_effect=PermissionBackendError('DB down')):
+            with pytest.raises(ApplicationHandlerStop):
+                await middleware(update, context)
+
+    asyncio.run(_call())
+    assert 'Временная ошибка' in update.callback_query.answer.call_args.args[0]
+
+
 # ─── Regression: callback with /-text goes through callback branch ────────────
 
 def test_callback_with_slash_text_uses_callback_branch():
@@ -357,13 +447,13 @@ def test_all_command_handlers_in_command_dict():
 
     # Collect commands from conv_hl entry points
     from conv_hl import (
-        reserve_conv_hl, reserve_admin_conv_hl, list_wait_conv_hl,
-        afisha_conv_hl, support_conv_hl, migration_admin_conv_hl,
+        reserve_conv_hl, list_wait_conv_hl,
+        afisha_conv_hl, support_conv_hl,
         sales_conv_hl, birthday_conv_hl, profile_conv_hl,
     )
     conv_handlers = [
-        reserve_conv_hl, reserve_admin_conv_hl, list_wait_conv_hl,
-        afisha_conv_hl, support_conv_hl, migration_admin_conv_hl,
+        reserve_conv_hl, list_wait_conv_hl,
+        afisha_conv_hl, support_conv_hl,
         sales_conv_hl, birthday_conv_hl, profile_conv_hl,
     ]
     for conv in conv_handlers:

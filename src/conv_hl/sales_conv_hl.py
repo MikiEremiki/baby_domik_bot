@@ -1,9 +1,10 @@
 from telegram.ext import (
-    ConversationHandler, CommandHandler, CallbackQueryHandler, MessageHandler, filters,
+    CommandHandler, CallbackQueryHandler, MessageHandler, filters,
 )
 
 from conv_hl import (
-    back_callback_handler, cancel_callback_handler, common_fallbacks,
+    build_conversation_handler, back_callback_handler,
+    cancel_callback_handler, common_fallbacks,
 )
 from handlers.sales_hl import start_sales, pick_type
 from handlers.sales.states import (
@@ -240,7 +241,7 @@ states = {
     ],
 }
 
-sales_conv_hl = ConversationHandler(
+sales_conv_hl = build_conversation_handler(
     entry_points=[
         CommandHandler(COMMAND_DICT.get('SALES', ['sales'])[0], start_sales),
     ],

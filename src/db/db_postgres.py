@@ -13,7 +13,7 @@ from db import (
 from db.enum import (
     PriceType, TicketStatus, TicketPriceType, AgeType, CustomMadeStatus, UserRole,
     AutoSendingTrigger, TicketSource)
-from db.models import CustomMadeFormat, CustomMadeEvent, PersonTicket, UserTicket, Afisha
+from db.models import CustomMadeFormat, CustomMadeEvent, PersonTicket, UserTicket, Afisha, TheaterEventMaterial
 from utilities.utl_schedule_changes import (
     normalize_schedule_snapshot, compute_schedule_diff)
 
@@ -1055,7 +1055,10 @@ async def get_theater_event(
     result = await session.execute(
         select(TheaterEvent)
         .where(TheaterEvent.id == theater_event_id)
-        .options(selectinload(TheaterEvent.schedule_events))
+        .options(
+            selectinload(TheaterEvent.schedule_events),
+            selectinload(TheaterEvent.materials)
+        )
     )
     event = result.scalar_one_or_none()
     if event and event.schedule_events:
@@ -2048,6 +2051,47 @@ async def delete_afisha(session: AsyncSession, month: int):
     query = delete(Afisha).where(Afisha.month == month)
     await session.execute(query)
     await session.commit()
+
+
+async def get_event_materials(session: AsyncSession, theater_event_id: int) -> Sequence[TheaterEventMaterial]:
+    query = select(TheaterEventMaterial).where(
+        TheaterEventMaterial.theater_event_id == theater_event_id
+    ).order_by(TheaterEventMaterial.sort_order, TheaterEventMaterial.id)
+    result = await session.execute(query)
+    return result.scalars().all()
+
+
+async def create_event_material(
+    session: AsyncSession,
+    theater_event_id: int,
+    image_url: str,
+    title: str | None = None,
+    description: str | None = None,
+    sort_order: int | None = None,
+) -> TheaterEventMaterial:
+    if sort_order is None:
+        materials = await get_event_materials(session, theater_event_id)
+        sort_order = max((material.sort_order for material in materials), default=-1) + 1
+    material = TheaterEventMaterial(
+        theater_event_id=theater_event_id,
+        title=title,
+        description=description,
+        image_url=image_url,
+        sort_order=sort_order,
+    )
+    session.add(material)
+    await session.commit()
+    await session.refresh(material)
+    return material
+
+
+async def delete_event_material(session: AsyncSession, material_id: int) -> TheaterEventMaterial | None:
+    material = await session.get(TheaterEventMaterial, material_id)
+    if material is None:
+        return None
+    await session.delete(material)
+    await session.commit()
+    return material
 
 
 async def get_schedule_events_with_seats(

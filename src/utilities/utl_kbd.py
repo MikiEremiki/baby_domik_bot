@@ -8,7 +8,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from db import BaseTicket, ScheduleEvent
 from settings.settings import (
     DICT_OF_EMOJI_FOR_BUTTON, DICT_CONVERT_WEEKDAY_NUMBER_TO_STR,
-    DICT_CONVERT_MONTH_NUMBER_TO_STR)
+    DICT_CONVERT_MONTH_NUMBER_TO_STR, SUBSCRIPTION_INFO_BOT)
 from utilities.utl_func import (
     get_time_with_timezone, get_formatted_date_and_time_of_event, get_emoji)
 from utilities.utl_place import effective_place
@@ -148,7 +148,13 @@ async def create_kbd_and_text_tickets_for_choice(
         )
         keyboard.append(button_tmp)
 
-    if '_admin' in context.user_data.get('command', ''):
+    # Проверяем, есть ли среди билетов абонементы
+    has_season_tickets = any(ticket.flag_season_ticket for ticket in base_tickets_filtered)
+    if has_season_tickets:
+        text += f'<br><b>{SUBSCRIPTION_INFO_BOT}</b><br>'
+
+    command = context.user_data.get('command', '')
+    if '_admin' in command or command == 'tickets_admin:create':
         text += "__________<br>🏷 <b>Индивидуальный расчет</b> (нестандартное кол-во мест/цена)<br>"
         button_tmp = InlineKeyboardButton(
             text='🏷 Индивидуальный билет',

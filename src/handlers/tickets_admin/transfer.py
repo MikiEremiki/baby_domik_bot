@@ -1,13 +1,17 @@
-"""Transfer (migration) logic for /tickets_admin — reuses migration_admin flow."""
+"""Transfer (migration) logic for /tickets_admin using shared migration steps."""
 from __future__ import annotations
+
+import logging
 
 from telegram import Update
 from telegram.ext import ContextTypes, ConversationHandler
 
 from db import db_postgres
-from db.enum import AgeType
+from db.enum import AgeType, TicketStatus
 
-from .constants import TRANSFER_PICK, TICKET_CARD, MENU
+from .constants import MENU, TICKET_CARD
+
+transfer_logger = logging.getLogger('bot.tickets_admin.transfer')
 
 
 def _extract_client_data_from_ticket(ticket) -> dict:
@@ -49,11 +53,17 @@ def _get_thread_id(update: Update) -> int | None:
 
 async def cb_transfer_start(
     update: Update,
-    context: 'ContextTypes.DEFAULT_TYPE',
+    context: ContextTypes.DEFAULT_TYPE,
     ticket_id: int,
 ) -> str:
     """Инициализация контекста переноса, затем делегируем в migration_ticket."""
     from handlers.migration_admin_hl import migration_ticket
+
+    tickets_admin_data = context.user_data.setdefault('tickets_admin', {})
+    tickets_admin_data['ticket_id'] = ticket_id
+    tickets_admin_data.pop('transfer_result_ticket_id', None)
+    tickets_admin_data.pop('transfer_result_uncertain', None)
+    tickets_admin_data.pop('transfer_candidate_ticket_id', None)
 
     ticket = await db_postgres.get_ticket(context.session, ticket_id)
     if not ticket:
@@ -88,43 +98,180 @@ async def cb_transfer_start(
 
 async def cb_ticket_selected(
     update: Update,
-    context: 'ContextTypes.DEFAULT_TYPE',
+    context: ContextTypes.DEFAULT_TYPE,
 ) -> int:
-    """Обёртка над start_forma_info: после END возвращаем к карточке билета."""
+    """Завершить перенос в /tickets_admin после общей логики выбора билета."""
     from handlers.reserve_admin_hl import start_forma_info
 
-    result = await start_forma_info(update, context)
+    try:
+        result = await start_forma_info(update, context)
+    except Exception:
+        if not _has_transfer_result(context):
+            raise
+        transfer_logger.exception(
+            'Transfer flow failed after the database migration result was saved')
+        return await _finish_transfer(update, context)
+
     if result == ConversationHandler.END:
-        return await cb_transfer_back(update, context)
+        return await _finish_transfer(update, context)
     return result
 
 
 async def cb_custom_ticket_params(
     update: Update,
-    context: 'ContextTypes.DEFAULT_TYPE',
+    context: ContextTypes.DEFAULT_TYPE,
 ) -> str:
-    """Обёртка над handle_custom_migration_params: после END возвращаем к карточке."""
+    """Завершить индивидуальный перенос в /tickets_admin."""
     from conv_hl.migration_admin_conv_hl import handle_custom_migration_params
 
-    result = await handle_custom_migration_params(update, context)
+    try:
+        result = await handle_custom_migration_params(update, context)
+    except Exception:
+        if not _has_transfer_result(context):
+            raise
+        transfer_logger.exception(
+            'Custom transfer flow failed after the database migration result was saved')
+        return await _finish_transfer(update, context)
+
     if result == ConversationHandler.END:
-        return await cb_transfer_back(update, context)
+        return await _finish_transfer(update, context)
     return result
+
+
+def _has_transfer_result(context: ContextTypes.DEFAULT_TYPE) -> bool:
+    tickets_admin_data = context.user_data.get('tickets_admin', {})
+    return (
+        tickets_admin_data.get('transfer_result_ticket_id') is not None
+        or tickets_admin_data.get('transfer_result_uncertain', False)
+    )
+
+
+async def _send_transfer_message(update: Update, text: str) -> None:
+    try:
+        await update.effective_chat.send_message(
+            text=text, message_thread_id=_get_thread_id(update))
+    except Exception:
+        transfer_logger.exception('Failed to deliver ticket transfer message')
+
+
+async def _show_transfer_ticket_card(
+        update: Update,
+        context: ContextTypes.DEFAULT_TYPE,
+        ticket_id: int,
+        *,
+        edit: bool = False,
+) -> str:
+    from .display import show_ticket_card
+
+    context.user_data['command'] = 'tickets_admin'
+    context.user_data['postfix_for_cancel'] = 'tickets_admin'
+    try:
+        return await show_ticket_card(update, context, ticket_id, edit=edit)
+    except Exception:
+        transfer_logger.exception(
+            'Failed to deliver final ticket card after transfer')
+        return TICKET_CARD
+
+
+async def _complete_transfer(
+        update: Update,
+        context: ContextTypes.DEFAULT_TYPE,
+        ticket_id: int,
+) -> str:
+    from utilities.utl_func import clean_context_on_end_handler
+
+    try:
+        await clean_context_on_end_handler(transfer_logger, context)
+    except Exception:
+        transfer_logger.exception('Failed to clean up ticket transfer context')
+
+    try:
+        ticket = await db_postgres.get_ticket(context.session, ticket_id)
+    except Exception:
+        transfer_logger.exception(
+            'Could not verify the new ticket status after migration')
+        await _send_transfer_message(
+            update,
+            f'⚠️ Не удалось проверить статус нового билета #{ticket_id}. '
+            'Не повторяйте перенос; требуется ручная проверка.',
+        )
+        return await _show_transfer_ticket_card(update, context, ticket_id)
+
+    if not ticket or not ticket.status:
+        transfer_logger.warning(
+            'Could not verify status for migrated ticket %s', ticket_id)
+        await _send_transfer_message(
+            update,
+            f'⚠️ Не удалось подтвердить статус нового билета #{ticket_id}. '
+            'Не повторяйте перенос; требуется ручная проверка.',
+        )
+        return await _show_transfer_ticket_card(update, context, ticket_id)
+
+    if ticket.status == TicketStatus.CANCELED:
+        await _send_transfer_message(
+            update,
+            f'⚠️ Новый билет #{ticket_id} отменён на этапе завершения переноса. '
+            'Проверьте результат вручную.',
+        )
+        return await _show_transfer_ticket_card(update, context, ticket_id)
+
+    return await _show_transfer_ticket_card(
+        update, context, ticket_id, edit=bool(update.callback_query))
+
+
+async def _finish_transfer(
+        update: Update,
+        context: ContextTypes.DEFAULT_TYPE,
+) -> str:
+    from utilities.utl_func import clean_context_on_end_handler
+
+    tickets_admin_data = context.user_data.get('tickets_admin', {})
+    ticket_id = tickets_admin_data.pop('transfer_result_ticket_id', None)
+    is_uncertain = tickets_admin_data.pop('transfer_result_uncertain', False)
+    candidate_ticket_id = tickets_admin_data.pop(
+        'transfer_candidate_ticket_id', None)
+
+    if is_uncertain:
+        try:
+            await clean_context_on_end_handler(transfer_logger, context)
+        except Exception:
+            transfer_logger.exception(
+                'Failed to clean up uncertain ticket transfer context')
+        candidate_text = (
+            f' Возможный ID нового билета: #{candidate_ticket_id}.'
+            if candidate_ticket_id is not None else ''
+        )
+        await _send_transfer_message(
+            update,
+            '⚠️ Не удалось подтвердить результат переноса.' + candidate_text
+            + ' Не повторяйте перенос; требуется ручная проверка.',
+        )
+        return ConversationHandler.END
+
+    if ticket_id is not None:
+        return await _complete_transfer(update, context, ticket_id)
+
+    return await cb_transfer_back(update, context)
 
 
 # ── Возврат в карточку билета ──────────────────────────────────────────────
 
 async def cb_transfer_back(
     update: Update,
-    context: 'ContextTypes.DEFAULT_TYPE',
+    context: ContextTypes.DEFAULT_TYPE,
 ) -> str:
     """Вернуться к карточке билета после переноса."""
     from .display import show_ticket_card
 
-    ticket_id = context.user_data.get('tickets_admin', {}).get('current_ticket_id')
+    tickets_admin_data = context.user_data.get('tickets_admin', {})
+    ticket_id = tickets_admin_data.get('ticket_id')
     if ticket_id is None:
-        ticket_id = context.user_data['reserve_admin_data'].get('ticket_id')
+        ticket_id = tickets_admin_data.get('current_ticket_id')
+    if ticket_id is None:
+        ticket_id = context.user_data.get('reserve_admin_data', {}).get('ticket_id')
 
     if ticket_id is not None:
+        context.user_data['command'] = 'tickets_admin'
+        context.user_data['postfix_for_cancel'] = 'tickets_admin'
         return await show_ticket_card(update, context, ticket_id, edit=False)
     return MENU

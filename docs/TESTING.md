@@ -23,6 +23,37 @@ pytest test/test_api/test_fastapi_web_preview.py::test_index_page_is_rendered
 ```
 test/
 ├── conftest.py              # Общие фикстуры и утилиты
+├── test_api/                # FastAPI и интеграции (7 файлов)
+│   ├── test_fastapi_web_preview.py
+│   ├── test_gspread_retry_and_timeout.py
+│   ├── test_gspread_seats_sync.py
+│   ├── test_issue_repro.py
+│   ├── test_my_tickets.py
+│   ├── test_sales_worker.py
+│   └── test_yookassa_webhook.py
+├── test_db/                 # БД и миграции (1 файл)
+│   └── test_nats_migrate.py
+├── test_events/             # События и площадки (2 файла)
+│   ├── test_list_past_events.py
+│   └── test_multi_location_events.py
+├── test_handlers/           # Обработчики Telegram (10 файлов)
+│   ├── test_command_access_ui.py
+│   ├── test_command_permission_middleware.py
+│   ├── test_glob_on_off_and_reserve_check.py
+│   ├── test_reserve_admin_improvements.py
+│   ├── test_reserve_common_hl.py
+│   ├── test_reserve_refactor.py
+│   ├── test_set_menu.py
+│   ├── test_settings_access.py
+│   ├── test_tick_scheduler.py
+│   └── test_tickets_admin_transfer.py
+├── test_permissions/        # Права доступа (1 файл)
+│   └── test_permissions_settings_keys.py
+├── test_sales_availability.py  # Фильтрация сеансов и HTML-форматирование
+├── test_sales_campaign_delete.py  # Каскадное удаление campaign
+├── test_sales_message.py    # Формирование и анализ текста рассылок
+├── test_sales_save_text.py  # Сохранение переносов строк в сообщениях
+├── test_sales_season.py     # Парсинг и обработка сезонных абонементов
 ├── test_schedule/           # Расписание и авторассылки (8 файлов)
 │   ├── test_auto_sending.py
 │   ├── test_dynamic_seats.py
@@ -32,38 +63,13 @@ test/
 │   ├── test_schedule_reports.py
 │   ├── test_schedule_sync.py
 │   └── test_show_list.py
-├── test_handlers/           # Обработчики Telegram (8 файлов)
-│   ├── test_command_access_ui.py
-│   ├── test_command_permission_middleware.py
-│   ├── test_glob_on_off_and_reserve_check.py
-│   ├── test_reserve_admin_improvements.py
-│   ├── test_reserve_refactor.py
-│   ├── test_set_menu.py
-│   ├── test_settings_access.py
-│   └── test_tick_scheduler.py
-├── test_api/                # FastAPI веб-сервис (5 файлов)
-│   ├── test_fastapi_web_preview.py
-│   ├── test_gspread_retry_and_timeout.py
-│   ├── test_gspread_seats_sync.py
-│   ├── test_issue_repro.py
-│   └── test_yookassa_webhook.py
-├── test_db/                 # БД и миграции (1 файл)
-│   └── test_nats_migrate.py
-├── test_permissions/        # Права доступа (1 файл)
-│   └── test_permissions_settings_keys.py
-├── test_tickets/            # Билеты и чеки (3 файла)
+├── test_tickets/            # Билеты и чеки (5 файлов)
+│   ├── test_format_ticket_contacts.py
 │   ├── test_receipts.py
 │   ├── test_ticket_email.py
+│   ├── test_ticket_phone.py
 │   └── test_ticket_source.py
-├── test_events/             # События и площадки (2 файла)
-│   ├── test_list_past_events.py
-│   └── test_multi_location_events.py
-└── test_sales/              # Рассылки и продажи (5 файлов)
-    ├── test_sales_availability.py  # _availability_block: фильтрация сеансов без детских мест, HTML-форматирование
-    ├── test_sales_campaign_delete.py  # Каскадное удаление campaign (schedules, recipients)
-    ├── test_sales_message.py    # utl_sales_message: build_extra, visible_len, analyze_length, HTML → newline
-    ├── test_sales_save_text.py  # Сохранение переносов строк: \n → <br> в handle_admin_message и handle_media_text
-    └── test_sales_season.py     # SEASON_TICKET_HOLDERS: _parse_date, _show_step, usage text
+└── test_utl_tg.py             # Утилиты Telegram
 ```
 
 ## Общие фикстуры (`conftest.py`)
@@ -87,6 +93,8 @@ async def test_something():
 ### Telegram-моки
 
 **`mock_context`** (pytest fixture) — минимальный мок `context` с `session`, `bot`, `config`.
+
+`context.session.execute()` возвращает мок результата SQLAlchemy с синхронными методами `scalar_one_or_none()`, `scalars().all()` и `scalars().first()`; по умолчанию они возвращают `None` или пустой список. Для теста с конкретным результатом настройте `session.execute.return_value`.
 
 **`mock_seats`** (pytest fixture) — словарь доступных мест, возвращаемый `get_schedule_event_available_seats`.
 

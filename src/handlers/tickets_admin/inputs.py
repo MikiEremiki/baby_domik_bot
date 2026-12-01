@@ -1,16 +1,20 @@
 """Text input handlers for /tickets_admin."""
 from __future__ import annotations
 
+import logging
 from typing import List
 
+from sulguk import transform_html
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.error import BadRequest
 from telegram.ext import ContextTypes
 
-from sqlalchemy import select, or_
+from sqlalchemy import select, or_, func
 from sqlalchemy.orm import selectinload
 
 from db import db_postgres
 from db.models import User, Ticket, Person
+from permissions import can_operation, PermissionBackendError
 from utilities.utl_func import set_back_context
 from utilities.utl_text import (
     extract_phone_number_from_text, check_phone_number, check_email,
@@ -24,6 +28,9 @@ from .constants import (
 )
 from .display import show_ticket_card
 from .ticket_list import show_compact_ticket_list
+from .. import init_conv_hl_dialog
+
+tickets_admin_logger = logging.getLogger(__name__)
 
 
 def _get_thread_id(update: Update) -> int | None:
@@ -35,13 +42,97 @@ def _get_thread_id(update: Update) -> int | None:
     return None
 
 
+async def enter_tickets_admin(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+) -> int:
+    """Стартовая точка /tickets_admin."""
+    await init_conv_hl_dialog(update, context)
+    context.user_data['command'] = 'tickets_admin'
+    context.user_data['postfix_for_cancel'] = 'tickets_admin'
+    context.user_data['tickets_admin'] = {}
+
+    # Прямой вызов: /tickets_admin <id>
+    if context.args:
+        try:
+            ticket_id = int(context.args[0])
+            return await show_ticket_card(update, context, ticket_id, edit=False)
+        except ValueError:
+            pass
+
+    text = '<b>Меню управления билетом</b><br><br>Выберите способ поиска:'
+    keyboard = []
+    try:
+        can_create_ticket = await can_operation(
+            update.effective_user.id, 'reserve_admin', context.session)
+    except PermissionBackendError:
+        can_create_ticket = False
+    if can_create_ticket:
+        keyboard.append([
+            InlineKeyboardButton('Создать билет', callback_data='ta:create')
+        ])
+    keyboard.extend([
+        [InlineKeyboardButton('По билету', callback_data='ta:search_ticket')],
+        [InlineKeyboardButton('По пользователю', callback_data='ta:search_user')],
+        [InlineKeyboardButton('По контактам', callback_data='ta:search_contact')],
+        add_btn_back_and_cancel(
+            postfix_for_cancel='tickets_admin',
+            add_back_btn=False,
+        ),
+    ])
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    res = transform_html(text)
+    if update.callback_query:
+        try:
+            await update.callback_query.edit_message_text(
+                text=res.text, entities=res.entities,
+                reply_markup=reply_markup, parse_mode=None)
+        except BadRequest:
+            await update.effective_chat.send_message(
+                text=res.text, entities=res.entities,
+                reply_markup=reply_markup, parse_mode=None,
+                message_thread_id=update.effective_message.message_thread_id)
+            try:
+                await update.callback_query.edit_message_reply_markup(
+                    reply_markup=None)
+            except BadRequest as error:
+                tickets_admin_logger.warning(
+                    'Could not remove the previous tickets admin keyboard: %s',
+                    error,
+                )
+    else:
+        await update.effective_chat.send_message(
+            text=res.text, entities=res.entities,
+            reply_markup=reply_markup, parse_mode=None,
+            message_thread_id=update.effective_message.message_thread_id)
+    await set_back_context(context, MENU, res.text, reply_markup)
+    context.user_data['STATE'] = MENU
+    return MENU
+
+
 async def handle_search_user(
     update: Update,
     context: 'ContextTypes.DEFAULT_TYPE',
 ) -> int:
     """Поиск пользователя по user_id или @username."""
+    tickets_admin_data = context.user_data.setdefault('tickets_admin', {})
+    prompt_message_id = tickets_admin_data.pop(
+        'search_user_prompt_message_id', None)
+    if prompt_message_id:
+        try:
+            await context.bot.edit_message_reply_markup(
+                chat_id=update.effective_chat.id,
+                message_id=prompt_message_id,
+                reply_markup=None,
+            )
+        except BadRequest as error:
+            tickets_admin_logger.warning(
+                'Could not remove the tickets admin user search keyboard: %s',
+                error,
+            )
+
     text = update.effective_message.text.strip()
-    clean = text.lstrip('@')
+    clean = text.lstrip('@').lower()
 
     user = None
     if clean.isdigit():
@@ -53,7 +144,7 @@ async def handle_search_user(
     else:
         stmt = select(User).options(
             selectinload(User.tickets)
-        ).where(User.username == clean)
+        ).where(func.lower(User.username) == clean)
         result = await context.session.execute(stmt)
         user = result.scalar_one_or_none()
 
@@ -63,9 +154,11 @@ async def handle_search_user(
             postfix_for_cancel='tickets_admin',
             add_back_btn=False,
         )
-        await update.effective_chat.send_message(
+        prompt_message = await update.effective_chat.send_message(
             text=text_err, reply_markup=InlineKeyboardMarkup([keyboard]),
             message_thread_id=_get_thread_id(update))
+        tickets_admin_data['search_user_prompt_message_id'] = (
+            prompt_message.message_id)
         return SEARCH_USER
 
     return await show_compact_ticket_list(update, context, user.tickets, f'Билеты: {clean}')

@@ -1,0 +1,98 @@
+{% extends "layout.html" %}
+
+{% block title %}Полезная информация — Бэби-театр «Домик»{% endblock %}
+{% block meta_description %}Адрес и вход в бэби-театр «Домик», подготовка к посещению и ответы на частые вопросы.{% endblock %}
+
+{% block content %}
+<section class="mb-6">
+    <h1 class="text-3xl font-bold tracking-tight">Полезная информация</h1>
+    <p class="mt-2 text-slate-600">Как нас найти, подготовиться к посещению и выбрать спектакль.</p>
+</section>
+
+<nav id="table-of-contents" aria-label="Содержание полезной информации" class="mb-8 rounded-xl bg-white p-5 shadow-sm">
+    <h2 class="mb-3 text-xl font-bold">Содержание</h2>
+    <ol class="list-decimal space-y-1 pl-5 text-domik-green-soft">
+        <li><a class="underline underline-offset-2" href="#location">Адрес и вход</a></li>
+        <li><a class="underline underline-offset-2" href="#before-visit">Перед посещением</a></li>
+        <li><a class="underline underline-offset-2" href="#faq">Часто задаваемые вопросы</a></li>
+    </ol>
+</nav>
+
+<section id="location" class="mb-6 scroll-mt-6 rounded-xl bg-white p-5 shadow-sm">
+    <h2 class="mb-3 text-2xl font-bold">Адрес и вход</h2>
+    <p class="mb-3 text-slate-700">
+        Мы находимся на пересечении улиц Ильинская и Малая Покровская:
+        <strong>г. Нижний Новгород, ул. Малая Покровская, 18, 1 этаж</strong>.
+    </p>
+    <ul class="mb-4 list-disc space-y-2 pl-5 text-slate-700">
+        <li>От Большой Покровской идите по Малой Покровской в сторону улицы Ильинской примерно 400 метров (около 5 минут пешком). Рядом находится здание ЗАГСа, театр — через дорогу.</li>
+        <li>Вход не со стороны Ильинской и не через запасной вход, а через главный вход офис-центра прямо напротив ЗАГСа. Ищите большую железную дверь; заходить нужно через центральный вход офис-центра.</li>
+        <li>На автомобиле можно припарковаться вдоль Малой Покровской и Ильинской (парковка платная, по выходным бесплатная). Ближайшая остановка трамвая или автобуса — «ул. Маслякова», станция метро — «Горьковская».</li>
+        <li>В Яндекс Картах можно ввести «Театр Домик».</li>
+    </ul>
+    <h3 class="mb-2 text-lg font-semibold">Тайна стеклянной двери: видеоинструкция</h3>
+    <p class="mb-3 text-slate-700">Подробную схему прохода и объяснение, как найти стеклянную дверь, смотрите в коротком видео.</p>
+    <div class="flex justify-center">
+        <iframe src="https://vk.ru/clip_ext.php?oid=-202744340&amp;id=456242344&amp;autoplay=1" width="363" height="714" style="background-color: #000" allow="autoplay; encrypted-media; fullscreen; picture-in-picture; screen-wake-lock;" frameborder="0" allowfullscreen title="Видеоинструкция: как найти вход в бэби-театр Домик" loading="lazy" class="max-w-full"></iframe>
+    </div>
+    <p class="mt-2 text-sm text-slate-600">Если видео не отображается, <a class="text-domik-green-soft underline underline-offset-2" href="https://vk.ru/wall-202744340_5710" target="_blank" rel="noopener noreferrer">откройте исходный пост VK</a>.</p>
+    <a class="mt-4 inline-block text-sm font-medium text-domik-green-soft underline underline-offset-2" href="#table-of-contents">К содержанию</a>
+</section>
+
+<section id="before-visit" class="mb-6 scroll-mt-6 rounded-xl bg-white p-5 shadow-sm">
+    <h2 class="mb-3 text-2xl font-bold">Перед посещением</h2>
+    <ul class="list-disc space-y-2 pl-5 text-slate-700">
+        <li>Можно одеться празднично, но главное — удобно. В пространстве ковровое покрытие; можно быть в сменной обуви или в носочках. Просим надеть бахилы в коридоре перед входом в театр.</li>
+        <li>Для каждого спектакля указан рекомендуемый возраст. Выбирайте спектакль с учётом этого возраста: сюжет рассчитан на возрастные особенности детей. Рекомендация указана при бронировании.</li>
+        <li>Приходите за 15–20 минут до начала спектакля, чтобы спокойно снять верхнюю одежду, настроиться на просмотр и познакомиться с пространством.</li>
+    </ul>
+    <a class="mt-4 inline-block text-sm font-medium text-domik-green-soft underline underline-offset-2" href="#table-of-contents">К содержанию</a>
+</section>
+
+<section id="faq" class="mb-6 scroll-mt-6 rounded-xl bg-white p-5 shadow-sm">
+    <h2 class="mb-4 text-2xl font-bold">Часто задаваемые вопросы</h2>
+
+    <article id="faq-gift" class="mb-4 border-b border-slate-100 pb-4">
+        <h3 class="font-semibold">Какой подарок входит в билет?</h3>
+        <p class="mt-1 text-slate-700">После спектакля каждый ребёнок получает в подарок раскраску с героями спектаклей «Домика».</p>
+    </article>
+
+    <article id="faq-address" class="mb-4 border-b border-slate-100 pb-4">
+        <h3 class="font-semibold">Как нас найти?</h3>
+        <p class="mt-1 text-slate-700">Мы находимся на пересечении улиц Ильинская и Малая Покровская. Наш адрес — Малая Покровская 18, 1 этаж. Здесь показываем, как найти главный вход.</p>
+        <p class="mt-1 text-slate-700"><a class="text-domik-green-soft underline underline-offset-2" href="#location">Инструкция о том, как найти главный вход, и видео</a>.</p>
+    </article>
+
+    <article id="faq-cancel" class="mb-4 border-b border-slate-100 pb-4">
+        <h3 class="font-semibold">Как отменить бронь?</h3>
+        <p class="mt-1 text-slate-700">Мы понимаем, что ситуации бывают разные, и всегда идём навстречу. Прочитайте, как отменить бронь — тут подробный план действий.</p>
+        <p class="mt-1 text-slate-700"><a class="text-domik-green-soft underline underline-offset-2" href="/rules#refunds">Подробные условия переноса и возврата</a>.</p>
+    </article>
+
+    <article id="faq-clothing" class="mb-4 border-b border-slate-100 pb-4">
+        <h3 class="font-semibold">В чём приходить в театр?</h3>
+        <p class="mt-1 text-slate-700">Можно одеться празднично, но главное — удобно! В пространстве ковровое покрытие, к нам можно в сменной обуви или в носочках. Мы бережём чистоту, поэтому просим вас надеть бахилы в коридоре перед входом в театр.</p>
+        <p class="mt-1 text-slate-700"><a class="text-domik-green-soft underline underline-offset-2" href="#before-visit">Подробнее о подготовке к посещению</a>.</p>
+    </article>
+
+    <article id="faq-age" class="mb-4 border-b border-slate-100 pb-4">
+        <h3 class="font-semibold">Какой спектакль нам подойдёт?</h3>
+        <p class="mt-1 text-slate-700">На каждый спектакль мы устанавливаем рекомендуемый возраст. Выбирая спектакль в соответствии с ним, вы можете быть уверены, что сюжет спектакля будет интересен и доступен вашему ребёнку, поскольку мы ставим спектакли с учётом возрастных особенностей детей. Возрастной диапазон указан при бронировании, обращайте на него внимание.</p>
+        <p class="mt-1 text-slate-700"><a class="text-domik-green-soft underline underline-offset-2" href="#before-visit">Подробнее о выборе спектакля</a>.</p>
+    </article>
+
+    <article id="faq-behavior" class="mb-4 border-b border-slate-100 pb-4">
+        <h3 class="font-semibold">Какие правила поведения в пространстве?</h3>
+        <p class="mt-1 text-slate-700">Все наши спектакли содержат интерактивы: мы за то, чтобы малыши активно участвовали в спектакле, но просим вас и вашего ребёнка сохранять таинство кулис и бережно относиться к куклам и декорациям.</p>
+        <p class="mt-1 text-slate-700"><a class="text-domik-green-soft underline underline-offset-2" href="/rules#behavior-rules">Правила поведения в театре</a>.</p>
+    </article>
+
+    <article id="faq-arrival">
+        <h3 class="font-semibold">За сколько нужно приходить на спектакль?</h3>
+        <p class="mt-1 text-slate-700">За 15-20 минут до начала спектакля. Этого времени хватит, чтобы без спешки снять верхнюю одежду, настроиться на просмотр и познакомиться с пространством.</p>
+        <p class="mt-1 text-slate-700"><a class="text-domik-green-soft underline underline-offset-2" href="#before-visit">Подробнее о посещении</a>.</p>
+    </article>
+
+    <a class="mt-4 inline-block text-sm font-medium text-domik-green-soft underline underline-offset-2" href="#table-of-contents">К содержанию</a>
+</section>
+{% endblock %}

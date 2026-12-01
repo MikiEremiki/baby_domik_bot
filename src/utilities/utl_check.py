@@ -1,5 +1,5 @@
-import re
 import logging
+import re
 
 from telegram.ext import ContextTypes
 
@@ -49,6 +49,14 @@ def check_available_ticket_by_free_seat(schedule_event,
 
 def check_entered_command(context, command_to_check):
     return context.user_data.get('command', False) == command_to_check
+
+
+def is_admin_workflow(command: str | None) -> bool:
+    return command in {
+        'reserve_admin',
+        'tickets_admin:create',
+        'tickets_admin:migration',
+    }
 
 
 async def check_topic(update, context):

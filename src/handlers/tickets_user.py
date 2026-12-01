@@ -164,11 +164,18 @@ async def _send_or_edit_tickets(
 async def show_tickets(update: Update, context: 'ContextTypes.DEFAULT_TYPE') -> int:
     """Show compact list of user's tickets with ID buttons, pagination, newest first."""
     command = context.user_data.get('command', None)
-    if not command and update.effective_message:
-        command = extract_command(update.effective_message.text)
+    message_command = (
+        extract_command(update.effective_message.text)
+        if update.effective_message else None
+    )
     # Initialize dialog only on entry (command message), not on callback
-    if command == 'tickets' and not update.callback_query:
+    if not update.callback_query and (
+        message_command == 'tickets' or command == 'tickets'
+    ):
         await init_conv_hl_dialog(update, context)
+        command = context.user_data.get('command')
+    elif not command:
+        command = message_command
     elif command == 'profile' and update.callback_query:
         await update.callback_query.answer()
 

@@ -1,9 +1,11 @@
 from telegram.ext import (
-    ConversationHandler, CommandHandler, CallbackQueryHandler,
+    CommandHandler, CallbackQueryHandler,
 )
 
 from handlers import reserve_hl, main_hl, list_wait_hl
-from conv_hl import cancel_callback_handler, common_fallbacks
+from conv_hl import (
+    build_conversation_handler, cancel_callback_handler, common_fallbacks,
+)
 from settings.settings import COMMAND_DICT
 
 states = {
@@ -27,7 +29,7 @@ states = {
     ],
 }
 
-list_wait_conv_hl = ConversationHandler(
+list_wait_conv_hl = build_conversation_handler(
     entry_points=[
         CommandHandler(COMMAND_DICT['LIST_WAIT'][0], reserve_hl.choice_month),
     ],

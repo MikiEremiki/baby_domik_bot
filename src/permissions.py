@@ -6,18 +6,21 @@ Used by middleware, handlers, help_cmd, set_my_commands, and settings menu.
 import logging
 from dataclasses import dataclass
 
-from sqlalchemy import select, func
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from telegram import BotCommand
+from telegram import BotCommand, Update
 from telegram.ext import ContextTypes
-from telegram import Update
 
 from db.models import UserCommandAccess
 from settings.settings import (
-    COMMAND_DICT, ADMIN_ID, SUPERADMIN_CHAT_ID,
-    SETTINGS_SECTIONS, SETTINGS_PREFIX, SETTINGS_DATABASE_KEY,
+    ADMIN_ID,
+    COMMAND_DICT,
+    OPERATION_GRANTS,
+    SETTINGS_DATABASE_KEY,
+    SETTINGS_PREFIX,
+    SETTINGS_SECTIONS,
+    SUPERADMIN_CHAT_ID,
 )
 
 permissions_logger = logging.getLogger('bot.permissions')
@@ -98,6 +101,11 @@ def _is_granted(entry, granted: set) -> bool:
     (entry[0]), a single membership test is enough.
     """
     return entry[0] in granted
+
+
+def is_menu_command(entry) -> bool:
+    """Return whether an entry represents a visible slash command."""
+    return entry.in_menu and entry[0] not in OPERATION_GRANTS
 
 
 def get_command_entry(cmd: str):
@@ -252,6 +260,21 @@ async def can_or_false(user_id: int, command: str, session: AsyncSession = None)
         return False
 
 
+async def can_operation(
+        user_id: int,
+        operation: str,
+        session: AsyncSession = None,
+) -> bool:
+    """Check a non-command operation grant without exposing it as a slash command."""
+    if operation not in OPERATION_GRANTS:
+        return False
+    if is_privileged(user_id):
+        return True
+    if session is None:
+        return False
+    return operation in await get_user_access(user_id, session)
+
+
 async def get_user_access_or_empty(user_id: int, session: AsyncSession) -> set:
     """Call ``get_user_access()`` and return ``set()`` on ``PermissionBackendError``.
 
@@ -387,11 +410,12 @@ async def revoke(user_id: int, command: str, session: AsyncSession,
 class AccessItem:
     key: str    # 'list' | 'settings:place'
     label: str
-    group: str  # 'commands' | 'settings' | 'update' | 'tech'
+    group: str  # 'commands' | 'operations' | 'settings' | 'update' | 'tech'
 
 
 ACCESS_GROUPS = (
     ('commands', 'Команды'),
+    ('operations', 'Операции'),
     ('settings', 'Разделы /settings'),
     ('update', 'Обновление данных'),
     ('tech', 'Технические'),
@@ -417,6 +441,9 @@ def grantable_items(actor_id: int) -> list[AccessItem]:
         group = entry.group if entry.group in by_group else 'commands'
         label = entry[1] if group == 'update' else f'/{entry[0]} — {entry[1]}'
         by_group[group].append(AccessItem(entry[0], label, group))
+
+    for key, label in OPERATION_GRANTS.items():
+        by_group['operations'].append(AccessItem(key, label, 'operations'))
 
     for key, label in SETTINGS_SECTIONS.items():
         if key == SETTINGS_DATABASE_KEY and not is_privileged(actor_id):
@@ -450,7 +477,7 @@ async def get_user_menu_commands(user_id: int, session: AsyncSession) -> list:
     if user_id in ADMIN_ID:
         commands = []
         for entry in COMMAND_DICT.values():
-            if entry.in_menu:
+            if is_menu_command(entry):
                 commands.append(BotCommand(entry[0], entry[1]))
         return commands
 
@@ -458,7 +485,7 @@ async def get_user_menu_commands(user_id: int, session: AsyncSession) -> list:
     if is_privileged(user_id):
         commands = []
         for entry in COMMAND_DICT.values():
-            if entry.in_menu and not entry.root_only:
+            if is_menu_command(entry) and not entry.root_only:
                 commands.append(BotCommand(entry[0], entry[1]))
         return commands
 
@@ -473,7 +500,7 @@ async def get_user_menu_commands(user_id: int, session: AsyncSession) -> list:
 
     commands = []
     for entry in COMMAND_DICT.values():
-        if not entry.in_menu:
+        if not is_menu_command(entry):
             continue
         if entry.public:
             commands.append(BotCommand(entry[0], entry[1]))

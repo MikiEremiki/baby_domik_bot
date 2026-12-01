@@ -23,17 +23,16 @@ from handlers.error_hl import error_handler
 from handlers.timeweb_hl import get_balance
 from conv_hl import (
     reserve_conv_hl,
-    reserve_admin_conv_hl,
     list_wait_conv_hl,
     birthday_conv_hl,
     afisha_conv_hl,
     support_conv_hl,
-    migration_admin_conv_hl,
     sales_conv_hl,
     profile_conv_hl,
     tickets_conv_hl,
     tickets_admin_conv_hl,
 )
+from conv_hl.event_materials_conv_hl import event_materials_conv_hl
 from middleware import (
     add_glob_on_off_middleware,
     add_db_handlers_middleware,
@@ -104,7 +103,7 @@ def _add_callback_handlers(application: Application):
 
 
 def _add_conversation_handlers(application: Application):
-    """Все conversation handlers (11 штук)."""
+    """Все conversation handlers (10 штук)."""
     conversation_handlers = [
         reserve_conv_hl,
         list_wait_conv_hl,
@@ -113,12 +112,16 @@ def _add_conversation_handlers(application: Application):
         profile_conv_hl,
         tickets_conv_hl,
         tickets_admin_conv_hl,
-        reserve_admin_conv_hl,
-        migration_admin_conv_hl,
         afisha_conv_hl,
+        event_materials_conv_hl,
         support_conv_hl,
     ]
-    application.add_handlers(conversation_handlers)
+    handler_groups = {
+        tickets_admin_conv_hl: 1,
+    }
+    for handler in conversation_handlers:
+        group = handler_groups.get(handler, 0)
+        application.add_handler(handler, group=group)
 
 
 def _add_public_commands(application: Application):
@@ -165,13 +168,14 @@ def _add_message_handlers(application: Application):
     application.add_handler(MessageHandler(filters.CONTACT, get_contact))
 
     application.add_handler(MessageHandler(
-        filters.ChatType.PRIVATE & (filters.TEXT |
-                                    filters.ATTACHMENT |
-                                    filters.VIDEO |
-                                    filters.PHOTO |
-                                    filters.FORWARDED |
-                                    filters.Document.IMAGE |
-                                    filters.Document.PDF),
+        filters.ChatType.PRIVATE & ~filters.COMMAND & (
+            filters.TEXT |
+            filters.ATTACHMENT |
+            filters.VIDEO |
+            filters.PHOTO |
+            filters.FORWARDED |
+            filters.Document.IMAGE |
+            filters.Document.PDF),
         main_hl.feedback_send_msg),
     )
     application.add_handler(MessageHandler(

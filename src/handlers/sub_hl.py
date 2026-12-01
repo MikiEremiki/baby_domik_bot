@@ -1,55 +1,199 @@
 import asyncio
 import logging
 import uuid
-from typing import List, Union, Optional
+from copy import deepcopy
 
 from requests import ConnectTimeout
+from requests.exceptions import RequestException
 from sqlalchemy import select
-from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
 from sulguk import transform_html
 from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    MessageId,
+    ReplyKeyboardMarkup,
     Update,
-    InlineKeyboardMarkup, InlineKeyboardButton,
-    ReplyKeyboardMarkup, KeyboardButton, MessageId
 )
 from telegram.constants import ChatAction
-from telegram.error import BadRequest, TimedOut, NetworkError
+from telegram.error import BadRequest, NetworkError, TimedOut
 from telegram.ext import ContextTypes, ConversationHandler
 from yookassa import Payment
+from yookassa.domain.exceptions.bad_request_error import BadRequestError
 
 from api.googlesheets import write_client_reserve
 from api.gspread_pub import publish_write_client_reserve
 from api.yookassa_connect import create_param_payment
-from db import db_postgres, TheaterEvent
-from db.enum import TicketStatus
+from db import TheaterEvent, db_postgres
 from db.db_googlesheets import (
-    load_base_tickets, load_special_ticket_price,
-    load_schedule_events, load_theater_events, load_custom_made_format,
     decrease_free_and_increase_nonconfirm_seat,
-    load_promotions, load_places,
+    load_base_tickets,
+    load_custom_made_format,
+    load_places,
+    load_promotions,
+    load_schedule_events,
+    load_special_ticket_price,
+    load_theater_events,
 )
+from db.db_postgres import update_promotions_from_googlesheets
+from db.enum import TicketStatus
+from handlers.receipt_hl import build_receipt_button_row
 from schedule.scheduler_jobs import schedule_notification_job
 from settings.settings import ADMIN_GROUP, FILE_ID_RULES, OFFER
+from utilities.utl_check import is_admin_workflow
 from utilities.utl_func import (
-    get_formatted_date_and_time_of_event, get_schedule_event_ids_studio,
-    create_approve_and_reject_replay, set_back_context,
-    clean_context_on_end_handler, create_str_info_by_schedule_event_id,
+    clean_context_on_end_handler,
+    create_approve_and_reject_replay,
+    create_str_info_by_schedule_event_id,
+    get_formatted_date_and_time_of_event,
+    get_schedule_event_ids_studio,
+    set_back_context,
 )
-from handlers.receipt_hl import build_receipt_button_row
-from utilities.utl_place import effective_place
-from utilities.utl_retry import retry_on_timeout
 from utilities.utl_googlesheets import update_ticket_db_and_gspread
 from utilities.utl_kbd import (
-    create_email_confirm_btn, add_btn_back_and_cancel, create_adult_confirm_btn)
-from db.db_postgres import update_promotions_from_googlesheets
+    add_btn_back_and_cancel,
+    create_adult_confirm_btn,
+    create_email_confirm_btn,
+)
+from utilities.utl_place import effective_place
+from utilities.utl_retry import retry_on_timeout
+from utilities.utl_text import format_receipt_description
 from utilities.utl_ticket import (
-    create_tickets_and_people, cancel_ticket_db_when_end_handler,
+    cancel_ticket_db_when_end_handler,
+    create_tickets_and_people,
     format_ticket_contacts,
 )
-from utilities.utl_text import format_receipt_description
 
 sub_hl_logger = logging.getLogger('bot.sub_hl')
+PAYMENT_ATTEMPT_KEY = 'payment_attempt'
+PAYMENT_EMAIL_RECOVERY_KEY = 'payment_email_recovery'
+
+
+def classify_payment_error(error: Exception) -> str:
+    if isinstance(error, ValueError) and str(error) == 'Invalid email value type':
+        return 'local_validation'
+    if isinstance(error, BadRequestError):
+        return 'http_400'
+    if isinstance(error, (TimeoutError, RequestException)):
+        return 'indeterminate'
+    return 'other'
+
+
+def is_email_rejection_error(error: Exception) -> bool:
+    if isinstance(error, ValueError):
+        return str(error) == 'Invalid email value type'
+    if not isinstance(error, BadRequestError):
+        return False
+
+    content = error.content
+    if not isinstance(content, dict):
+        return False
+    return any(
+        'email' in str(content.get(key, '')).casefold()
+        for key in ('description', 'parameter', 'field', 'message', 'code')
+    )
+
+
+def update_payment_attempt_params(
+        payment_attempt: dict,
+        payment_params: dict,
+) -> None:
+    if payment_params == payment_attempt['payment_params']:
+        return
+
+    last_error = payment_attempt.get('last_error')
+    if last_error != 'local_validation':
+        raise RuntimeError(
+            'Cannot change payment parameters after an uncertain result')
+
+    payment_attempt['payment_params'] = payment_params
+    payment_attempt.pop('last_error', None)
+
+
+def _is_valid_payment_attempt(payment_attempt) -> bool:
+    return (
+        isinstance(payment_attempt, dict)
+        and isinstance(payment_attempt.get('ticket_ids'), (list, tuple))
+        and bool(payment_attempt['ticket_ids'])
+        and isinstance(payment_attempt.get('payment_params'), dict)
+        and payment_attempt.get('idempotency_id') is not None
+    )
+
+
+def is_valid_payment_email_recovery_context(user_data: dict) -> bool:
+    if not isinstance(user_data, dict):
+        return False
+    payment_attempt = user_data.get(PAYMENT_ATTEMPT_KEY)
+    recovery = user_data.get(PAYMENT_EMAIL_RECOVERY_KEY)
+    reserve_user_data = user_data.get('reserve_user_data')
+    reserve_ticket_ids = (
+        reserve_user_data.get('ticket_ids')
+        if isinstance(reserve_user_data, dict)
+        else None
+    )
+    if (
+            not _is_valid_payment_attempt(payment_attempt)
+            or not isinstance(recovery, dict)
+            or not isinstance(reserve_ticket_ids, (list, tuple))
+            or payment_attempt.get('payment_id')
+            or payment_attempt.get('last_error') not in {
+                'local_validation', 'http_400'
+            }
+            or list(reserve_ticket_ids)
+            != list(payment_attempt['ticket_ids'])
+    ):
+        return False
+
+    receipt = payment_attempt['payment_params'].get('receipt')
+    customer = receipt.get('customer') if isinstance(receipt, dict) else None
+    return isinstance(customer, dict) and 'email' in customer
+
+
+def _payment_email(payment_attempt: dict):
+    receipt = payment_attempt['payment_params'].get('receipt', {})
+    customer = receipt.get('customer', {}) if isinstance(receipt, dict) else {}
+    return customer.get('email') if isinstance(customer, dict) else None
+
+
+def _update_payment_attempt_email(payment_attempt: dict, email: str) -> None:
+    params = deepcopy(payment_attempt['payment_params'])
+    params['receipt']['customer']['email'] = email
+    update_payment_attempt_params(payment_attempt, params)
+
+
+async def retry_payment_with_email(update, context, message, email: str):
+    if not is_valid_payment_email_recovery_context(context.user_data):
+        context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+        await update.effective_chat.send_message(
+            'Не удалось безопасно продолжить попытку оплаты. '
+            'Обратитесь к администратору; не создавайте новую бронь.')
+        return ConversationHandler.END
+
+    payment_attempt = context.user_data[PAYMENT_ATTEMPT_KEY]
+    rejected_email = context.user_data[PAYMENT_EMAIL_RECOVERY_KEY].get(
+        'rejected_email')
+    current_email = _payment_email(payment_attempt)
+    if (
+            isinstance(rejected_email, str)
+            and isinstance(current_email, str)
+            and rejected_email.strip().casefold()
+            != current_email.strip().casefold()
+    ):
+        context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+        await update.effective_chat.send_message(
+            'Не удалось безопасно продолжить попытку оплаты. '
+            'Обратитесь к администратору; не создавайте новую бронь.')
+        return ConversationHandler.END
+
+    _update_payment_attempt_email(payment_attempt, email)
+    context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+    state = await _send_payment_attempt(
+        update, context, message, payment_attempt)
+    if state == 'PAID':
+        context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+    return state
 
 
 async def request_phone_number(update, context):
@@ -194,7 +338,7 @@ async def update_promotion_data(
     try:
         await update.callback_query.answer()
         return 'updates'
-    except Exception:
+    except (BadRequest, NetworkError):
         return ConversationHandler.END
 
 
@@ -240,7 +384,7 @@ async def update_place_data(
         text = 'Локации обновлены'
         await update.effective_chat.send_message(text)
         sub_hl_logger.info(text)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         sub_hl_logger.error(f'Ошибка обновления локаций: {e}')
         await context.session.rollback()
         text = f"Ошибка при обновлении локаций: {e}"
@@ -302,7 +446,7 @@ async def update_schedule_event_data(update: Update,
         await context.session.rollback()
         text = "Сначала, выполните обновление репертуара"
         await update.effective_chat.send_message(text)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         sub_hl_logger.error(f'Ошибка обновления расписания: {e}')
         await context.session.rollback()
         text = f"Ошибка при обновлении расписания: {e}"
@@ -320,7 +464,7 @@ async def get_theater_and_schedule_events_by_month(context, schedule_events,
             if event.theater_event_id not in theatre_event_ids:
                 theatre_event_ids.append(event.theater_event_id)
             schedule_events_filter_by_month.append(event)
-    theater_events: List[
+    theater_events: list[
         TheaterEvent] = await db_postgres.get_theater_events_by_ids(
         context.session,
         theatre_event_ids)
@@ -401,9 +545,9 @@ async def create_and_send_payment(
             base_ticket_dto,
             ticket_status_value
         )
-    except Exception as e:
+    except Exception:
         sub_hl_logger.exception(
-            f'Failed to publish gspread task, fallback to direct call: {e}')
+            'Failed to publish gspread task, fallback to direct call')
         res = await write_client_reserve(sheet_id_domik,
                                          reserve_user_data,
                                          chat_id,
@@ -460,7 +604,96 @@ async def create_and_send_payment(
         command=command,
         promo_id=reserve_user_data.get('applied_promo_id')
     )
-    idempotency_id = uuid.uuid4()
+    payment_attempt = {
+        'ticket_ids': list(ticket_ids),
+        'payment_params': param,
+        'idempotency_id': uuid.uuid4(),
+    }
+    context.user_data[PAYMENT_ATTEMPT_KEY] = payment_attempt
+    reserve_user_data['ticket_ids'] = list(ticket_ids)
+
+    return await _send_payment_attempt(
+        update, context, message, payment_attempt)
+
+
+async def retry_payment_request(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
+    payment_attempt = context.user_data.get(PAYMENT_ATTEMPT_KEY)
+    if not _is_valid_payment_attempt(payment_attempt):
+        await update.effective_chat.send_message(
+            'Не удалось безопасно повторить попытку оплаты. '
+            'Не создавайте новую бронь; обратитесь к администратору.')
+        return ConversationHandler.END
+
+    if payment_attempt.get('payment_id'):
+        await update.effective_chat.send_message(
+            'Платёж по этой брони уже создан. Проверьте предыдущее сообщение.')
+        return 'PAID'
+
+    if payment_attempt.get('last_error') != 'indeterminate':
+        await update.effective_chat.send_message(
+            'Не удалось безопасно повторить попытку оплаты. '
+            'Не создавайте новую бронь; обратитесь к администратору.')
+        return ConversationHandler.END
+
+    message = update.callback_query.message
+    if message is None:
+        await update.effective_chat.send_message(
+            'Не удалось безопасно повторить попытку оплаты. '
+            'Не создавайте новую бронь; обратитесь к администратору.')
+        return ConversationHandler.END
+
+    return await _send_payment_attempt(
+        update, context, message, payment_attempt)
+
+
+async def _start_payment_email_recovery(
+        update: Update,
+        context: 'ContextTypes.DEFAULT_TYPE',
+        message,
+        payment_attempt: dict,
+):
+    rejected_email = _payment_email(payment_attempt)
+    context.user_data[PAYMENT_EMAIL_RECOVERY_KEY] = {
+        'rejected_email': rejected_email if isinstance(rejected_email, str) else None,
+    }
+    text, reply_markup = await send_request_email(
+        update,
+        context,
+        message=message,
+        allow_email_confirmation=False,
+        postfix_for_back='CONFIRM_RESERVATION',
+    )
+    state = 'EMAIL'
+    await set_back_context(context, state, text, reply_markup)
+    context.user_data['STATE'] = state
+    return state
+
+
+async def resume_payment_email_recovery(update, context):
+    user_data = context.user_data
+    payment_attempt = user_data.get(PAYMENT_ATTEMPT_KEY)
+    if not is_valid_payment_email_recovery_context(user_data):
+        user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+        await update.effective_chat.send_message(
+            'Не удалось безопасно продолжить попытку оплаты. '
+            'Обратитесь к администратору; не создавайте новую бронь.')
+        return ConversationHandler.END
+
+    return await _start_payment_email_recovery(
+        update, context, update.callback_query.message, payment_attempt)
+
+
+async def _send_payment_attempt(
+        update: Update,
+        context: 'ContextTypes.DEFAULT_TYPE',
+        message,
+        payment_attempt: dict,
+):
+    reserve_user_data = context.user_data['reserve_user_data']
+    ticket_ids = payment_attempt['ticket_ids']
+    param = payment_attempt['payment_params']
+    idempotency_id = payment_attempt['idempotency_id']
+
     try:
         text_loading = '\n\n⏳ Формирую ссылку на оплату...'
         await message.edit_text(text_loading)
@@ -469,7 +702,8 @@ async def create_and_send_payment(
             asyncio.to_thread(Payment.create, param, idempotency_id),
             timeout=10.0
         )
-    except asyncio.TimeoutError as e:
+    except TimeoutError as e:
+        payment_attempt['last_error'] = classify_payment_error(e)
         sub_hl_logger.error(
             f'YooKassa gateway error for ticket_ids={ticket_ids}: {e}')
 
@@ -491,31 +725,43 @@ async def create_and_send_payment(
         state = 'CONFIRM_RESERVATION'
         context.user_data['STATE'] = state
         return state
+    except BadRequestError as e:
+        payment_attempt['last_error'] = classify_payment_error(e)
+        if is_email_rejection_error(e):
+            return await _start_payment_email_recovery(
+                update, context, message, payment_attempt)
+        context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+        raise
     except ValueError as e:
+        payment_attempt['last_error'] = classify_payment_error(e)
         sub_hl_logger.error(e)
         sub_hl_logger.error(param)
-        if e == 'Invalid email value type':
-            sub_hl_logger.error(email)
-            await update.effective_chat.send_message(
-                f'Платежная система не приняла почту: {email}\n\n'
-                f'Попробуйте еще раз и/или укажите другую почту.'
-            )
-            text, reply_markup = await send_request_email(update, context)
-            state = 'EMAIL'
-
-            await set_back_context(context, state, text, reply_markup)
-            context.user_data['STATE'] = state
-            return state
-        raise ValueError('Проблема с созданием платежа')
+        if is_email_rejection_error(e):
+            return await _start_payment_email_recovery(
+                update, context, message, payment_attempt)
+        context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+        raise ValueError('Проблема с созданием платежа') from e
     except ConnectTimeout as e:
+        payment_attempt['last_error'] = classify_payment_error(e)
+        context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
         sub_hl_logger.error(f'ConnectTimeout error: {e}')
         await update.effective_chat.send_message(
-            f'Проблема с соединением. Напишите об этом в бота или напрямую '
-            f'администратору. Мы свяжемся с вами для индивидуального оформления брони.'
+            'Проблема с соединением. Напишите об этом в бота или напрямую '
+            'администратору. Мы свяжемся с вами для индивидуального оформления брони.'
         )
         await clean_context_on_end_handler(sub_hl_logger, context)
         return ConversationHandler.END
+    except Exception as e:
+        error_kind = classify_payment_error(e)
+        payment_attempt['last_error'] = error_kind
+        if error_kind != 'indeterminate':
+            context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+        raise
 
+    payment_attempt['payment_id'] = payment.id
+    payment_attempt['confirmation_url'] = payment.confirmation.confirmation_url
+    payment_attempt.pop('last_error', None)
+    context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
     await db_postgres.update_ticket(
         context.session,
         ticket_ids[0],
@@ -533,11 +779,16 @@ async def create_and_send_payment(
         'Я оплатил(-а)',
         callback_data='confirm_payment'
     )
+    button_subscription = InlineKeyboardButton(
+        'У меня абонемент',
+        callback_data='confirm_payment'
+    )
     postfix_for_cancel = f'{context.user_data['postfix_for_cancel']}|'
     button_cancel = add_btn_back_and_cancel(
         postfix_for_cancel=postfix_for_cancel, add_back_btn=False)
     keyboard.append([button_payment])
     keyboard.append([button_confirm])
+    keyboard.append([button_subscription])
     keyboard.append(button_cancel)
     reply_markup = InlineKeyboardMarkup(keyboard)
     refund = context.bot_data.get('settings', {}).get('REFUND_INFO', '')
@@ -585,6 +836,7 @@ async def create_and_send_payment(
 async def processing_successful_payment(
         update: Update,
         context: 'ContextTypes.DEFAULT_TYPE',
+        edit_success_message: bool = True,
 ):
     query = update.callback_query
     if query:
@@ -592,7 +844,8 @@ async def processing_successful_payment(
             await query.answer()
         except NetworkError as e:
             sub_hl_logger.error(e)
-        await query.edit_message_text('Платеж успешно обработан')
+        if edit_success_message:
+            await query.edit_message_text('Платеж успешно обработан')
 
     reserve_user_data = context.user_data['reserve_user_data']
     command = context.user_data['command']
@@ -606,7 +859,7 @@ async def processing_successful_payment(
 
         if admin_ticket_status:
             new_ticket_status = admin_ticket_status
-        elif '_admin' in command:
+        elif is_admin_workflow(command):
             new_ticket_status = TicketStatus.APPROVED
         else:
             new_ticket_status = TicketStatus.PAID
@@ -617,11 +870,11 @@ async def processing_successful_payment(
                                                status=new_ticket_status)
 
         if new_ticket_status == TicketStatus.RESERVED:
-            text = f'#Резерв<br>'
-            text += f'Места успешно зарезервированы (оплата позже)<br>'
+            text = '#Резерв<br>'
+            text += 'Места успешно зарезервированы (оплата позже)<br>'
         else:
-            text = f'#Бронирование<br>'
-            text += f'Платеж успешно обработан<br>'
+            text = '#Бронирование<br>'
+            text += 'Платеж успешно обработан<br>'
 
         booking_details = await get_booking_admin_text(
             context, ticket_ids, user, context.user_data,
@@ -629,7 +882,7 @@ async def processing_successful_payment(
         )
         text += booking_details + '<br><br>'
 
-        if '_admin' in command:
+        if is_admin_workflow(command):
             text += f'Добавлено: {update.effective_chat.full_name}<br><br>'
 
         for ticket_id in ticket_ids:
@@ -698,24 +951,24 @@ async def create_reply_markup_and_msg_id_for_admin(update, context):
     command = context.user_data['command']
     reply_markup = None
     message_id_for_admin = None
-    if 'reserve' in command or 'studio' in command:
-        if '_admin' not in command:
-            message_id_for_admin = await forward_message_to_admin(update, context)
+    if ('reserve' in command or 'studio' in command) and '_admin' not in command:
+        message_id_for_admin = await forward_message_to_admin(update, context)
 
-            message_id_buy_info = context.user_data['common_data']['message_id_buy_info']
+        message_id_buy_info = context.user_data['common_data']['message_id_buy_info']
 
-            reply_markup = create_approve_and_reject_replay(
-                'reserve' if 'reserve' in command else 'studio',
-                f'{update.effective_user.id} {message_id_buy_info}'
-            )
-            context.user_data['common_data'][
-                'message_id_for_admin'] = message_id_for_admin
+        reply_markup = create_approve_and_reject_replay(
+            'reserve' if 'reserve' in command else 'studio',
+            f'{update.effective_user.id} {message_id_buy_info}'
+        )
+        context.user_data['common_data'][
+            'message_id_for_admin'] = message_id_for_admin
     return message_id_for_admin, reply_markup
 
 
 async def get_thread_id(context, command):
     thread_id = None
-    if 'reserve' in command or 'migration' in command:
+    if ('reserve' in command or 'migration' in command
+            or command == 'tickets_admin:create'):
         thread_id = (context.bot_data['dict_topics_name']
                      .get('Бронирования спектаклей', None))
         # TODO Переписать ключи словаря с топиками на использование enum
@@ -822,7 +1075,7 @@ async def send_by_ticket_info(update, context):
     text += 'Если чек не пришёл на почту и нужен вам для личных целей, обратитесь к администратору или напишите боту: «Мне нужен чек». По возможности укажите номер билета.<br><br>'
     common_data = context.user_data.get('common_data', {})
     text += common_data.get('text_for_notification_massage', '')
-    text += f'__________<br>'
+    text += '__________<br>'
     refund = context.bot_data.get('settings', {}).get('REFUND_INFO', '')
     text += refund + '<br><br>'
     text += ('Задать вопросы можно в сообщениях группы<br>'
@@ -840,13 +1093,27 @@ async def send_by_ticket_info(update, context):
     context.user_data['reserve_user_data']['flag_send_ticket_info'] = False
 
 
-async def send_request_email(update: Update, context):
-    text = 'Напишите email, на него вам будет направлен чек после оплаты<br><br>'
-    email = await db_postgres.get_email(context.session,
-                                        update.effective_user.id)
+async def send_request_email(
+        update: Update,
+        context,
+        message=None,
+        allow_email_confirmation: bool = True,
+        postfix_for_back: str = 'TICKET',
+):
+    if allow_email_confirmation:
+        text = (
+            'Напишите email, на него вам будет направлен чек после оплаты'
+            '<br><br>')
+        email = await db_postgres.get_email(
+            context.session, update.effective_user.id)
+    else:
+        text = (
+            'Платежная система не приняла указанный email. '
+            'Введите другой адрес для чека после оплаты.<br><br>')
+        email = None
     back_and_cancel_btn = add_btn_back_and_cancel(
         postfix_for_cancel=context.user_data['postfix_for_cancel'],
-        postfix_for_back='TICKET')
+        postfix_for_back=postfix_for_back)
 
     email_confirm_btn, text = await create_email_confirm_btn(text, email)
 
@@ -859,9 +1126,14 @@ async def send_request_email(update: Update, context):
     res_text = transform_html(text)
     message_id = None
     try:
-        message = await update.callback_query.edit_message_text(
-            text=res_text.text, entities=res_text.entities, parse_mode=None,
-            reply_markup=reply_markup)
+        if message is not None:
+            message = await message.edit_text(
+                text=res_text.text, entities=res_text.entities, parse_mode=None,
+                reply_markup=reply_markup)
+        else:
+            message = await update.callback_query.edit_message_text(
+                text=res_text.text, entities=res_text.entities, parse_mode=None,
+                reply_markup=reply_markup)
         message_id = message.message_id
     except AttributeError as e:
         sub_hl_logger.error(e)
@@ -1005,8 +1277,8 @@ async def send_approve_reject_message_to_admin_in_webhook(
     reserve_user_data = user_data.get('reserve_user_data', {}) if user_data else {}
 
     is_website = not message_id or int(message_id) == 0
-    text = f'#Бронирование #Сайт<br>' if is_website else f'#Бронирование<br>'
-    text += f'Платеж успешно обработан<br>'
+    text = '#Бронирование #Сайт<br>' if is_website else '#Бронирование<br>'
+    text += 'Платеж успешно обработан<br>'
 
     booking_details = await get_booking_admin_text(context, ticket_ids, user, user_data)
     text += booking_details + '<br><br>'
@@ -1051,7 +1323,7 @@ async def send_approve_reject_message_to_admin_in_webhook(
 
 async def get_booking_admin_text(
         context: ContextTypes.DEFAULT_TYPE,
-        ticket_ids: List[int],
+        ticket_ids: list[int],
         user,
         user_data: dict,
         full_name: str | None = None,
@@ -1119,7 +1391,7 @@ async def get_booking_admin_text(
                                  f'{chose_base_ticket.name} '
                                  f'{int(ticket.price)}руб\n')
             user_data['common_data']['text_for_notification_massage'] = text_notification
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             sub_hl_logger.error(f"Failed to restore text_for_notification_massage in get_booking_admin_text: {e}")
     else:
         reserve_user_data = user_data['reserve_user_data']
@@ -1152,7 +1424,8 @@ async def get_booking_admin_text(
         text += f'Применен промокод: <code>{promo_code}</code><br><br>'
 
     adult_name = reserve_user_data.get('client_data', {}).get('name_adult', 'Не указано')
-    text += '<br>'.join([
+    # Keep join's existing type check; an f-string would stringify invalid values.
+    text += '<br>'.join([  # noqa: FLY002
         adult_name,
         original_child_text,
     ])

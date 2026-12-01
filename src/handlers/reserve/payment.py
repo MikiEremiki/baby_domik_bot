@@ -1,52 +1,55 @@
-﻿import logging
-import html
+﻿import html
+import logging
 import pprint
 from datetime import datetime
 
 from sulguk import transform_html
-from telegram import (
-    Update, InlineKeyboardMarkup, InlineKeyboardButton
-)
-from telegram.error import TimedOut, BadRequest
-from telegram.ext import ContextTypes, ConversationHandler, TypeHandler
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction
+from telegram.error import BadRequest, TimedOut
+from telegram.ext import ContextTypes, ConversationHandler, TypeHandler
 
-from api.gspread_pub import (
-    publish_write_client_reserve)
-
-from db import db_postgres, Promotion
+from api.googlesheets import write_client_reserve
+from api.gspread_pub import publish_write_client_reserve
+from db import Promotion, db_postgres
 from db.db_googlesheets import decrease_free_seat
-from db.enum import TicketStatus, PromotionDiscountType
-from utilities.utl_check import (
-    check_entered_command, check_available_ticket_by_free_seat)
+from db.enum import PromotionDiscountType, TicketStatus
 from handlers.reserve.common import (
-    promo_requires_verification,
     process_successful_payment_with_verification,
+    promo_requires_verification,
     request_discount_verification,
 )
 from handlers.sub_hl import (
+    create_and_send_payment,
+    forward_message_to_admin,
+    processing_successful_payment,
     remove_button_from_last_message,
-    create_and_send_payment, processing_successful_payment,
-    forward_message_to_admin, send_by_ticket_info,
+    retry_payment_request,
+    send_by_ticket_info,
 )
-from api.googlesheets import write_client_reserve
+from settings.settings import COMMAND_DICT, RESERVE_TIMEOUT, SUBSCRIPTION_INFO_BOT
+from utilities.utl_check import (
+    check_available_ticket_by_free_seat,
+    check_entered_command,
+    is_admin_workflow,
+)
 from utilities.utl_date import to_naive
 from utilities.utl_func import (
-    set_back_context,
-    get_back_context,
-    get_full_name_event, get_formatted_date_and_time_of_event,
-    clean_context,
     add_reserve_clients_data_to_text,
-    get_schedule_event_ids_studio,
+    clean_context,
     clean_context_on_end_handler,
+    get_back_context,
+    get_formatted_date_and_time_of_event,
+    get_full_name_event,
+    get_schedule_event_ids_studio,
+    set_back_context,
 )
-from utilities.utl_place import effective_place
 from utilities.utl_googlesheets import update_ticket_db_and_gspread
-from utilities.utl_ticket import (
-    cancel_tickets_db_and_gspread, create_tickets_and_people)
 from utilities.utl_kbd import add_btn_back_and_cancel
-from settings.settings import (
-    COMMAND_DICT, RESERVE_TIMEOUT
+from utilities.utl_place import effective_place
+from utilities.utl_ticket import (
+    cancel_tickets_db_and_gspread,
+    create_tickets_and_people,
 )
 
 reserve_hl_logger = logging.getLogger('bot.reserve_hl')
@@ -117,7 +120,7 @@ async def check_promo_restrictions(
             usage_count = await db_postgres.get_promotion_usage_count_by_user(
                 session, promo.id, user_id)
             if usage_count >= promo.max_usage_per_user:
-                return False, f"Вы уже использовали этот промокод максимально доступное количество раз."
+                return False, "Вы уже использовали этот промокод максимально доступное количество раз."
 
     return True, ""
 
@@ -195,15 +198,20 @@ async def show_reservation_summary(update: Update,
     else:
         text += f"<b>Стоимость:</b> {int(chose_price)} руб."
 
-    text += "<br><br>Если вас всё устраивает, вы можете переходить к оплате."
-    refund = context.bot_data.get('settings', {}).get('REFUND_INFO', '')
-    if refund:
-        text += f"<br><br>{refund}"
-
     # Обновляем текст для уведомления админа и пользователя
     chose_base_ticket_id = reserve_user_data['chose_base_ticket_id']
     chose_base_ticket = await db_postgres.get_base_ticket(
         context.session, chose_base_ticket_id)
+
+    # Информация об абонементе
+    if chose_base_ticket.flag_season_ticket:
+        text += f"<br><br><b>{SUBSCRIPTION_INFO_BOT}</b>"
+
+    text += '<br><br>Правила бронирования: https://baby-theater-domik.ru/rules'
+    text += "<br><br>Если все данные указаны верно нажмите <b>Продолжить</b>"
+    refund = context.bot_data.get('settings', {}).get('REFUND_INFO', '')
+    if refund:
+        text += f"<br><br>{refund}"
     text_select_event = reserve_user_data['text_select_event']
     notification_text = (f'{text_select_event}<br>'
                          f'Вариант бронирования:<br>'
@@ -216,11 +224,11 @@ async def show_reservation_summary(update: Update,
 
     # Клавиатура
     keyboard = [
-        [InlineKeyboardButton("💳 Перейти к оплате", callback_data='PAY')]
+        [InlineKeyboardButton("Продолжить", callback_data='PAY')]
     ]
 
     command = context.user_data.get('command', '')
-    if '_admin' in command:
+    if is_admin_workflow(command):
         keyboard.append([InlineKeyboardButton(
             "📌 Зарезервировать (оплата позже)", callback_data='RESERVE_WITHOUT_PAY')])
         keyboard.append([InlineKeyboardButton(
@@ -329,8 +337,6 @@ async def confirm_go_pay(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Загружаем актуальные данные из БД
         schedule_event = await db_postgres.get_schedule_event(
             context.session, schedule_event_id)
-        theater_event = await db_postgres.get_theater_event(
-            context.session, schedule_event.theater_event_id)
         type_event = await db_postgres.get_type_event(
             context.session, schedule_event.type_event_id)
         base_ticket = await db_postgres.get_base_ticket(
@@ -430,9 +436,9 @@ async def confirm_admin_without_payment(update: Update,
             base_ticket_dto,
             ticket_status_value
         )
-    except Exception as e:
+    except Exception:
         reserve_hl_logger.exception(
-            f'Failed to publish gspread task, fallback to direct call: {e}')
+            'Failed to publish gspread task, fallback to direct call')
         res = await write_client_reserve(sheet_id_domik,
                                          reserve_user_data,
                                          chat_id,
@@ -468,8 +474,16 @@ async def confirm_admin_without_payment(update: Update,
         reserve_hl_logger.info(text)
     await processing_successful_payment(update, context)
 
-    await update.effective_chat.send_message(
-        'Билеты успешно созданы и оплачены')
+    if context.user_data.get('command') == 'tickets_admin:create':
+        text = 'Билеты успешно созданы'
+        try:
+            await message.edit_text(text)
+        except TimedOut as e:
+            reserve_hl_logger.error(e)
+            reserve_hl_logger.info(text)
+    else:
+        await update.effective_chat.send_message(
+            'Билеты успешно созданы и оплачены')
 
     state = ConversationHandler.END
     context.user_data['STATE'] = state
@@ -516,9 +530,9 @@ async def confirm_admin_reserved(update: Update,
             base_ticket_dto,
             ticket_status_value
         )
-    except Exception as e:
+    except Exception:
         reserve_hl_logger.exception(
-            f'Failed to publish gspread task, fallback to direct call: {e}')
+            'Failed to publish gspread task, fallback to direct call')
         res = await write_client_reserve(sheet_id_domik,
                                          reserve_user_data,
                                          chat_id,
@@ -554,8 +568,9 @@ async def confirm_admin_reserved(update: Update,
         reserve_hl_logger.info(text)
     await processing_successful_payment(update, context)
 
-    await update.effective_chat.send_message(
-        'Места успешно зарезервированы (оплата позже)')
+    if context.user_data.get('command') != 'tickets_admin:create':
+        await update.effective_chat.send_message(
+            'Места успешно зарезервированы (оплата позже)')
 
     state = ConversationHandler.END
     context.user_data['STATE'] = state
@@ -748,8 +763,11 @@ async def retry_payment(update: Update,
     # Удаляем кнопки и показываем спиннер
     await query.edit_message_reply_markup(reply_markup=None)
 
-    # Повторно вызываем создание платежа для сохраненных параметров
-    return await create_and_send_payment(update, context)
+    state = await retry_payment_request(update, context)
+    if state is None:
+        state = 'PAID'
+    context.user_data['STATE'] = state
+    return state
 
 
 async def conversation_timeout(

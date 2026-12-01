@@ -5,6 +5,76 @@
     overflow: hidden;
 }
 
+.event-material-rich-text a {
+    color: #075985 !important;
+    background-color: #e0f2fe;
+    border-radius: 0.2em;
+    padding: 0 0.12em;
+    font-weight: 600;
+    text-decoration: underline;
+    text-decoration-color: currentColor;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.15em;
+    box-decoration-break: clone;
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.event-material-rich-text a :is(b, strong) {
+    font-weight: inherit;
+}
+
+.event-material-rich-text a:hover {
+    color: #0c4a6e !important;
+    background-color: #bae6fd;
+}
+
+.event-material-rich-text a:focus-visible {
+    outline: 2px solid #075985;
+    outline-offset: 2px;
+}
+
+.event-material-modal-dialog {
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+@supports (height: 100dvh) {
+    .event-material-modal-dialog {
+        max-height: calc(100dvh - 2rem);
+    }
+}
+
+.event-material-modal-image {
+    display: block;
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: min(35vh, 20rem);
+    object-fit: contain;
+}
+
+@supports (height: 100dvh) {
+    .event-material-modal-image {
+        max-height: min(35dvh, 20rem);
+    }
+}
+
+.event-material-fullscreen-image {
+    display: block;
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: calc(100vh - 2rem);
+    object-fit: contain;
+}
+
+@supports (height: 100dvh) {
+    .event-material-fullscreen-image {
+        max-height: calc(100dvh - 2rem);
+    }
+}
+
 :root {
     --domik-pink: #f14b7e;
     --domik-green: #25b018;

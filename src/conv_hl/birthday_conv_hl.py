@@ -1,11 +1,11 @@
 from telegram.ext import (
-    CommandHandler, CallbackQueryHandler, ConversationHandler, MessageHandler,
+    CommandHandler, CallbackQueryHandler, MessageHandler,
     filters,
 )
 
 from handlers import birthday_hl
 from conv_hl import (
-    cancel_callback_handler, back_callback_handler,
+    build_conversation_handler, cancel_callback_handler, back_callback_handler,
     F_text_and_no_command, common_fallbacks
 )
 from settings.settings import COMMAND_DICT
@@ -62,7 +62,7 @@ for key in states.keys():
     if key != 'PLACE':
         states[key].insert(1, back_callback_handler)
 
-birthday_conv_hl = ConversationHandler(
+birthday_conv_hl = build_conversation_handler(
     entry_points=[
         CommandHandler(COMMAND_DICT['BD_ORDER'][0],
                        birthday_hl.choice_place),
@@ -74,7 +74,7 @@ birthday_conv_hl = ConversationHandler(
     allow_reentry=True
 )
 
-birthday_paid_conv_hl = ConversationHandler(
+birthday_paid_conv_hl = build_conversation_handler(
     entry_points=[
         CommandHandler(COMMAND_DICT['BD_PAID'][0],
                        birthday_hl.paid_info),

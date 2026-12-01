@@ -1,7 +1,9 @@
 from datetime import datetime, date, time
 from typing import Optional, List
 
-from sqlalchemy import ForeignKey, BigInteger, Integer, Numeric, JSON, UniqueConstraint, Enum, String
+from sqlalchemy import (
+    ForeignKey, BigInteger, Integer, Numeric, JSON, UniqueConstraint, Enum,
+    String, Text)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from db import BaseModel, BaseModelTimed
@@ -274,6 +276,7 @@ class TheaterEvent(BaseModel):
     price_type: Mapped[PriceType] = mapped_column(Enum(PriceType, name='price_type'), default=PriceType.NONE)
     note: Mapped[Optional[str]]
     link: Mapped[Optional[str]]
+    materials_footer_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     schedule_events: Mapped[List['ScheduleEvent']] = relationship(
         back_populates='theater_event', lazy='selectin')
@@ -281,6 +284,24 @@ class TheaterEvent(BaseModel):
         secondary='base_tickets_theater_events',
         back_populates='theater_events',
         lazy='selectin')
+    materials: Mapped[List['TheaterEventMaterial']] = relationship(
+        back_populates='theater_event', lazy='selectin',
+        cascade='all, delete-orphan')
+
+
+class TheaterEventMaterial(BaseModelTimed):
+    __tablename__ = 'theater_event_materials'
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    theater_event_id: Mapped[int] = mapped_column(
+        ForeignKey('theater_events.id'))
+    title: Mapped[Optional[str]]
+    description: Mapped[Optional[str]]
+    image_url: Mapped[str]
+    sort_order: Mapped[int] = mapped_column(default=0)
+
+    theater_event: Mapped['TheaterEvent'] = relationship(
+        back_populates='materials', lazy='selectin')
 
 
 class BaseTicketTheaterEvent(BaseModelTimed):

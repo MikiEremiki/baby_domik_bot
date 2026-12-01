@@ -1,11 +1,11 @@
 from telegram.ext import (
-    ConversationHandler, CommandHandler, CallbackQueryHandler, MessageHandler,
+    CommandHandler, CallbackQueryHandler, MessageHandler,
     filters,
 )
 
 from handlers import (
     support_hl, promotion_hl, schedule_hl, place_hl, auto_sending_hl,
-    command_mgmt_hl,
+    command_mgmt_hl, event_materials_hl,
 )
 from handlers.sub_hl import (
     update_base_ticket_data, update_theater_event_data,
@@ -14,7 +14,8 @@ from handlers.sub_hl import (
     update_place_data
 )
 from conv_hl import (
-    F_text_and_no_command, cancel_callback_handler, back_callback_handler,
+    build_conversation_handler, F_text_and_no_command,
+    cancel_callback_handler, back_callback_handler,
     common_fallbacks
 )
 from settings.settings import COMMAND_DICT
@@ -143,6 +144,11 @@ states = {
                              r'^as_confirm_del_(\d+)$'),
         CallbackQueryHandler(auto_sending_hl.auto_sending_manual_send_start,
                              r'^as_manual_(\d+)$'),
+        # Event materials
+        CallbackQueryHandler(event_materials_hl.theater_event_materials_list,
+                             r'^event_materials_list_(\d+)$'),
+        CallbackQueryHandler(event_materials_hl.delete_material,
+                             r'^event_materials_delete_(\d+)$'),
     ],
     # Auto-sending wizard: Name
     AS_NAME: [
@@ -479,7 +485,7 @@ states = {
 }
 
 
-support_conv_hl = ConversationHandler(
+support_conv_hl = build_conversation_handler(
     entry_points=[
         CommandHandler('settings',
                        support_hl.start_settings),

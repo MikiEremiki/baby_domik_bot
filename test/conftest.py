@@ -1,11 +1,15 @@
 """Shared pytest fixtures and utilities for all tests."""
+import os
+
+os.environ["PTB_TIMEDELTA"] = "true"
+
 from collections import defaultdict
 from datetime import datetime, timezone
 from types import MappingProxyType
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session
 
@@ -81,11 +85,21 @@ async def _run_with_db(test_coro):
 # ─── Telegram mock fixtures ───────────────────────────────────────────────────
 
 
+def _create_mock_session():
+    session = AsyncMock()
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = None
+    result.scalars.return_value.all.return_value = []
+    result.scalars.return_value.first.return_value = None
+    session.execute.return_value = result
+    return session
+
+
 @pytest.fixture
 def mock_context():
     """A minimal ``context`` mock with ``session``, ``bot``, and ``config``."""
     context = MagicMock()
-    context.session = AsyncMock()
+    context.session = _create_mock_session()
     context.bot = MagicMock()
     context.bot.send_message = AsyncMock()
     context.config = MagicMock()
@@ -157,7 +171,7 @@ def _create_mock_context(has_persistence=True):
             'Бронирования студия': 43,
         },
     }
-    context.session = AsyncMock()
+    context.session = _create_mock_session()
 
     mock_sent_msg = MagicMock()
     mock_sent_msg.message_id = 777

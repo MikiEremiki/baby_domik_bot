@@ -360,14 +360,15 @@ class TestDispatchAutoSending:
 
         # First call raises RetryAfter, second succeeds
         context.bot.send_message.side_effect = [
-            RetryAfter(retry_after=1),
+            RetryAfter(retry_after=timedelta(seconds=1)),
             MagicMock(),  # success on retry
         ]
 
+        mock_sleep = AsyncMock()
         with (
             patch.object(db_postgres, 'get_deliveries_by_keys', new=AsyncMock(return_value=set())),
             patch.object(db_postgres, 'create_delivery', new=AsyncMock()),
-            patch('asyncio.sleep', new=AsyncMock()),
+            patch('asyncio.sleep', new=mock_sleep),
         ):
             recipients = [Recipient(
                 user=user, ctx={},
@@ -376,7 +377,8 @@ class TestDispatchAutoSending:
             await dispatch_auto_sending(context, session, sending, recipients)
 
         # Should have called send_message twice (original + retry)
-        assert context.bot.send_message.call_count >= 2
+        assert context.bot.send_message.await_count == 2
+        mock_sleep.assert_any_await(1.0)
 
 
 # ─── Shared helpers: group_tickets_by_user, build_recipient_ctx ───────────────

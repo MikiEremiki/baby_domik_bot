@@ -50,7 +50,7 @@ from utilities.utl_text import (
     format_receipt_description,
 )
 from utilities.utl_place import effective_place
-from settings.settings import DICT_CONVERT_WEEKDAY_NUMBER_TO_STR
+from settings.settings import DICT_CONVERT_WEEKDAY_NUMBER_TO_STR, SUBSCRIPTION_INFO_WEBSITE
 
 router = APIRouter()
 
@@ -64,9 +64,12 @@ async def _get_booking_form_context(request: Request, s: ScheduleEvent, session:
     dt_moscow = dt.astimezone(MOSCOW_TZ)
     
     tickets_data = []
+    has_season_tickets = False
     for bt in base_tickets:
         if not bt.flag_active:
             continue
+        if bt.flag_season_ticket:
+            has_season_tickets = True
         price = await get_ticket_price_for_web(session, bt, s, t_e)
         tickets_data.append({
             'id': bt.base_ticket_id,
@@ -75,6 +78,7 @@ async def _get_booking_form_context(request: Request, s: ScheduleEvent, session:
             'quality_of_children': bt.quality_of_children,
             'quality_of_adult': bt.quality_of_adult,
             'quality_of_add_adult': bt.quality_of_add_adult,
+            'flag_season_ticket': bt.flag_season_ticket,
         })
 
     form_data = {}
@@ -113,6 +117,8 @@ async def _get_booking_form_context(request: Request, s: ScheduleEvent, session:
             'link_about': place_obj.link_about,
         },
         'ticket_types': tickets_data,
+        'has_season_tickets': has_season_tickets,
+        'subscription_info_website': SUBSCRIPTION_INFO_WEBSITE,
         'form_data': form_data,
     }
 
