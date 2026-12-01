@@ -1,6 +1,9 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
+from telegram import CallbackQuery, Update
+
+from conv_hl.tickets_conv_hl import tickets_conv_hl
 from handlers import tickets_user
 
 
@@ -41,3 +44,14 @@ def test_show_tickets_resets_stale_reserve_command_on_entry(monkeypatch):
         show_empty_list.assert_awaited_once_with(update, context, 'tickets', True)
 
     asyncio.run(run())
+
+
+def test_tickets_back_callback_is_handled_in_menu_state():
+    update = MagicMock(spec=Update)
+    query = MagicMock(spec=CallbackQuery)
+    query.data = 'Назад-TICKETS_MENU'
+    update.callback_query = query
+
+    handlers = tickets_conv_hl.states[tickets_user.TICKETS_MENU]
+
+    assert any(handler.check_update(update) for handler in handlers)
