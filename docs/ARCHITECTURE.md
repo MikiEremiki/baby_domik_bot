@@ -17,7 +17,7 @@ baby_domik_bot/
 │   │   │   │   +-- api.py      # Вебхуки YooKassa и вспомогательные API
 │   │   │   │   +-- auth.py     # Авторизация Telegram Login Widget
 │   │   │   │   +-- booking.py  # Бронирование, оплата, страница «Мои билеты» (/tickets)
-│   │   │   │   +-- pages.py    # HTML-страницы: /, /afisha, /event/{id}, /custom-events, /studio
+│   │   │   │   +-- pages.py    # HTML-страницы: /, /afisha, /event/{id}, /custom-events, /studio, /rules, /useful-information
 │   │   │   +-- site_content.py # Статический контент сайта (глобал `site` в шаблонах)
 │   │   │   +-- services/       # Бизнес-логика веб-сервиса
 │   │   │   │   L-- booking_service.py  # Расчёт цен, промокоды, очистка просроченных броней
@@ -138,6 +138,8 @@ baby_domik_bot/
 │   +-- home.html               # Главная страница
 │   +-- custom_events.html      # Заказные мероприятия
 │   +-- studio.html             # Студия
+│   +-- rules.html              # Правила и договорные условия
+│   +-- useful_information.html # Информация о посещении и FAQ
 │   L-- ...                     # Афиша, события и др.
 │
 +-- static/                     # СТАТИЧЕСКИЕ ФАЙЛЫ
