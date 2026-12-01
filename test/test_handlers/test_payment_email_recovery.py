@@ -1,4 +1,5 @@
 import asyncio
+import importlib
 import uuid
 from unittest.mock import AsyncMock, MagicMock
 
@@ -7,7 +8,10 @@ from requests.exceptions import ConnectionError
 from yookassa.domain.exceptions.bad_request_error import BadRequestError
 
 from handlers import sub_hl
+from handlers.reserve import input as reserve_input
 from handlers.reserve import payment as reserve_payment
+
+reserve_conv_module = importlib.import_module('conv_hl.reserve_conv_hl')
 
 
 def test_payment_error_classification_and_idempotency_key_policy():
@@ -245,5 +249,343 @@ def test_initial_payment_saves_attempt_before_calling_yookassa(monkeypatch):
             'indeterminate')
         assert reserve_user_data['ticket_ids'] == [11, 12]
         create_tickets.assert_awaited_once()
+
+    asyncio.run(run())
+
+
+def test_email_rejection_detection_only_accepts_confirmed_email_errors():
+    assert sub_hl.is_email_rejection_error(
+        ValueError('Invalid email value type'))
+    assert not sub_hl.is_email_rejection_error(ValueError('unrelated'))
+    assert sub_hl.is_email_rejection_error(BadRequestError({
+        'description': 'Invalid email address',
+        'parameter': 'receipt.customer.email',
+    }))
+    assert not sub_hl.is_email_rejection_error(BadRequestError({
+        'description': 'Invalid amount',
+        'parameter': 'amount.value',
+    }))
+
+
+@pytest.mark.parametrize(
+    ('error', 'expected_state', 'expected_error_kind'),
+    [
+        (ValueError('Invalid email value type'), 'EMAIL', 'local_validation'),
+        (
+            BadRequestError({
+                'description': 'Invalid email address',
+                'parameter': 'receipt.customer.email',
+            }),
+            'EMAIL',
+            'http_400',
+        ),
+        (ValueError('unrelated'), None, 'other'),
+        (
+            BadRequestError({
+                'description': 'Invalid amount',
+                'parameter': 'amount.value',
+            }),
+            None,
+            'http_400',
+        ),
+    ],
+)
+def test_payment_email_recovery_starts_only_for_confirmed_email_rejection(
+        monkeypatch, error, expected_state, expected_error_kind):
+    async def run():
+        message = MagicMock()
+        message.message_id = 321
+        message.edit_text = AsyncMock(return_value=message)
+        update = MagicMock()
+        update.effective_user.id = 456
+        update.effective_chat.id = 123
+        update.callback_query = None
+        context = MagicMock()
+        context.session = object()
+        context.user_data = {
+            'command': 'reserve',
+            'STATE': 'CONFIRM_RESERVATION',
+            'postfix_for_cancel': 'RESERVE',
+            'reserve_user_data': {'ticket_ids': [11]},
+            sub_hl.PAYMENT_EMAIL_RECOVERY_KEY: {
+                'rejected_email': 'old@example.com',
+            },
+        }
+        attempt = {
+            'ticket_ids': [11],
+            'payment_params': {
+                'receipt': {'customer': {'email': 'old@example.com'}},
+            },
+            'idempotency_id': uuid.uuid4(),
+        }
+        context.user_data[sub_hl.PAYMENT_ATTEMPT_KEY] = attempt
+
+        def fake_create(*_):
+            raise error
+
+        monkeypatch.setattr(sub_hl.Payment, 'create', fake_create)
+        set_back_context = AsyncMock()
+        monkeypatch.setattr(sub_hl, 'set_back_context', set_back_context)
+
+        if expected_state is None:
+            if isinstance(error, BadRequestError):
+                expected_exception = BadRequestError
+                error_match = None
+            else:
+                expected_exception = ValueError
+                error_match = 'Проблема с созданием платежа'
+            with pytest.raises(expected_exception, match=error_match):
+                await sub_hl._send_payment_attempt(update, context, message, attempt)
+            assert sub_hl.PAYMENT_EMAIL_RECOVERY_KEY not in context.user_data
+        else:
+            result = await sub_hl._send_payment_attempt(
+                update, context, message, attempt)
+            assert result == expected_state
+            recovery = context.user_data[sub_hl.PAYMENT_EMAIL_RECOVERY_KEY]
+            assert recovery['rejected_email'] == 'old@example.com'
+            assert attempt['last_error'] == expected_error_kind
+            prompt = message.edit_text.await_args.kwargs
+            assert 'old@example.com' not in prompt['text']
+            confirm_buttons = [
+                button
+                for row in prompt['reply_markup'].inline_keyboard
+                for button in row
+                if button.callback_data
+                and button.callback_data.startswith('email_confirm|')
+            ]
+            assert not confirm_buttons
+            set_back_context.assert_awaited_once()
+
+    asyncio.run(run())
+
+
+def test_email_input_dispatches_to_recovery_only_with_marker(monkeypatch):
+    async def run():
+        regular_handler = AsyncMock(return_value='FORMA')
+        recovery_handler = AsyncMock(return_value='PAID')
+        monkeypatch.setattr(
+            reserve_conv_module.reserve_hl, 'get_email', regular_handler)
+        monkeypatch.setattr(
+            reserve_conv_module,
+            'recover_payment_email',
+            recovery_handler,
+        )
+        update = MagicMock()
+        context = MagicMock()
+        context.user_data = {}
+
+        assert await reserve_conv_module._email_input(update, context) == 'FORMA'
+        regular_handler.assert_awaited_once_with(update, context)
+        recovery_handler.assert_not_awaited()
+
+        context.user_data[sub_hl.PAYMENT_EMAIL_RECOVERY_KEY] = {
+            'rejected_email': 'old@example.com',
+        }
+        assert await reserve_conv_module._email_input(update, context) == 'PAID'
+        recovery_handler.assert_awaited_once_with(update, context)
+
+    asyncio.run(run())
+
+
+def test_back_from_payment_email_clears_recovery_marker(monkeypatch):
+    async def run():
+        back_handler = AsyncMock(return_value='TICKET')
+        monkeypatch.setattr(reserve_conv_module.main_hl, 'back', back_handler)
+        update = MagicMock()
+        context = MagicMock()
+        context.user_data = {
+            sub_hl.PAYMENT_EMAIL_RECOVERY_KEY: {
+                'rejected_email': 'old@example.com',
+            },
+        }
+
+        result = await reserve_conv_module._email_back(update, context)
+
+        assert result == 'TICKET'
+        assert sub_hl.PAYMENT_EMAIL_RECOVERY_KEY not in context.user_data
+        back_handler.assert_awaited_once_with(update, context)
+
+    asyncio.run(run())
+
+
+def _make_email_recovery_state(email='old@example.com', callback_data=None):
+    payment_message = MagicMock()
+    payment_message.message_id = 654
+    payment_message.edit_text = AsyncMock(return_value=payment_message)
+
+    update = MagicMock()
+    update.effective_user.id = 456
+    update.effective_chat.id = 123
+    update.effective_chat.send_message = AsyncMock(
+        return_value=payment_message)
+    update.effective_message.text = email
+    update.effective_message.entities = []
+    update.callback_query = None
+    if callback_data is not None:
+        query = MagicMock()
+        query.data = callback_data
+        query.message = payment_message
+        query.answer = AsyncMock()
+        update.callback_query = query
+
+    payment_attempt = {
+        'ticket_ids': [11, 12],
+        'payment_params': {
+            'receipt': {'customer': {'email': 'old@example.com'}},
+            'metadata': {'ticket_ids': '11|12'},
+        },
+        'idempotency_id': uuid.uuid4(),
+        'last_error': 'local_validation',
+    }
+    context = MagicMock()
+    context.session = object()
+    context.bot.edit_message_reply_markup = AsyncMock()
+    context.user_data = {
+        'command': 'reserve',
+        'STATE': 'EMAIL',
+        'postfix_for_cancel': 'RESERVE',
+        'reserve_user_data': {
+            'ticket_ids': [11, 12],
+            'buyer_email': 'old@example.com',
+            'message_id': 321,
+        },
+        sub_hl.PAYMENT_ATTEMPT_KEY: payment_attempt,
+        sub_hl.PAYMENT_EMAIL_RECOVERY_KEY: {
+            'rejected_email': 'old@example.com',
+        },
+    }
+    return update, context, payment_attempt, payment_message
+
+
+@pytest.mark.parametrize('use_callback', [False, True])
+def test_payment_email_recovery_updates_profile_tickets_and_retries_only_payment(
+        monkeypatch, use_callback):
+    async def run():
+        callback_data = (
+            'intent|email_confirm|new@example.com' if use_callback else None)
+        update, context, payment_attempt, payment_message = (
+            _make_email_recovery_state(
+                email=(
+                    'ignored@example.net' if use_callback
+                    else '  NEW@EXAMPLE.COM  '
+                ),
+                callback_data=callback_data,
+            ))
+        original_key = payment_attempt['idempotency_id']
+        update_user = AsyncMock()
+        update_ticket = AsyncMock()
+        monkeypatch.setattr(
+            reserve_payment.db_postgres, 'update_user', update_user)
+        monkeypatch.setattr(
+            reserve_payment.db_postgres, 'update_ticket', update_ticket)
+        send_attempt = AsyncMock(return_value='PAID')
+        monkeypatch.setattr(sub_hl, '_send_payment_attempt', send_attempt)
+        create_tickets = AsyncMock()
+        booking_write = AsyncMock()
+        seat_update = AsyncMock()
+        monkeypatch.setattr(sub_hl, 'create_tickets_and_people', create_tickets)
+        monkeypatch.setattr(sub_hl, 'publish_write_client_reserve', booking_write)
+        monkeypatch.setattr(
+            sub_hl, 'decrease_free_and_increase_nonconfirm_seat', seat_update)
+
+        result = await reserve_input.recover_payment_email(update, context)
+
+        assert result == 'PAID'
+        assert context.user_data['reserve_user_data']['buyer_email'] == (
+            'new@example.com')
+        update_user.assert_awaited_once_with(
+            session=context.session,
+            user_id=update.effective_user.id,
+            email='new@example.com',
+        )
+        assert [call.args[1] for call in update_ticket.await_args_list[:2]] == [
+            11, 12]
+        assert all(
+            call.kwargs == {'email': 'new@example.com'}
+            for call in update_ticket.await_args_list[:2]
+        )
+        assert payment_attempt['payment_params']['receipt']['customer']['email'] == (
+            'new@example.com')
+        assert payment_attempt['idempotency_id'] == original_key
+        send_attempt.assert_awaited_once_with(
+            update, context, payment_message, payment_attempt)
+        create_tickets.assert_not_awaited()
+        booking_write.assert_not_awaited()
+        seat_update.assert_not_awaited()
+        assert sub_hl.PAYMENT_EMAIL_RECOVERY_KEY not in context.user_data
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('email', 'callback_data'),
+    [
+        ('not-an-email', None),
+        ('  OLD@EXAMPLE.COM ', None),
+        ('old@example.com', 'intent|email_confirm|old@example.com'),
+    ],
+)
+def test_payment_email_recovery_rejects_invalid_or_previous_email(
+        monkeypatch, email, callback_data):
+    async def run():
+        update, context, _, _ = _make_email_recovery_state(
+            email=email, callback_data=callback_data)
+        update_user = AsyncMock()
+        update_ticket = AsyncMock()
+        payment_request = AsyncMock()
+        monkeypatch.setattr(
+            reserve_payment.db_postgres, 'update_user', update_user)
+        monkeypatch.setattr(
+            reserve_payment.db_postgres, 'update_ticket', update_ticket)
+        monkeypatch.setattr(sub_hl, 'retry_payment_with_email', payment_request)
+
+        result = await reserve_input.recover_payment_email(update, context)
+
+        assert result == 'EMAIL'
+        assert context.user_data['STATE'] == 'EMAIL'
+        update_user.assert_not_awaited()
+        update_ticket.assert_not_awaited()
+        payment_request.assert_not_awaited()
+
+    asyncio.run(run())
+
+
+def test_payment_email_recovery_without_attempt_stops_safely():
+    async def run():
+        update = MagicMock()
+        update.effective_chat.send_message = AsyncMock()
+        context = MagicMock()
+        context.user_data = {
+            'command': 'reserve',
+            sub_hl.PAYMENT_EMAIL_RECOVERY_KEY: {
+                'rejected_email': 'old@example.com',
+            },
+        }
+
+        result = await reserve_input.recover_payment_email(update, context)
+
+        assert result == reserve_payment.ConversationHandler.END
+        update.effective_chat.send_message.assert_awaited_once()
+        assert sub_hl.PAYMENT_EMAIL_RECOVERY_KEY not in context.user_data
+
+    asyncio.run(run())
+
+
+def test_payment_email_recovery_rotates_key_after_http_400(monkeypatch):
+    async def run():
+        update, context, payment_attempt, payment_message = (
+            _make_email_recovery_state())
+        payment_attempt['last_error'] = 'http_400'
+        original_key = payment_attempt['idempotency_id']
+        send_attempt = AsyncMock(return_value='PAID')
+        monkeypatch.setattr(sub_hl, '_send_payment_attempt', send_attempt)
+
+        result = await sub_hl.retry_payment_with_email(
+            update, context, payment_message, 'new@example.com')
+
+        assert result == 'PAID'
+        assert payment_attempt['idempotency_id'] != original_key
+        assert payment_attempt['payment_params']['receipt']['customer']['email'] == (
+            'new@example.com')
 
     asyncio.run(run())

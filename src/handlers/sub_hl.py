@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import uuid
+from copy import deepcopy
 
 from requests import ConnectTimeout
 from requests.exceptions import RequestException
@@ -67,6 +68,7 @@ from utilities.utl_ticket import (
 
 sub_hl_logger = logging.getLogger('bot.sub_hl')
 PAYMENT_ATTEMPT_KEY = 'payment_attempt'
+PAYMENT_EMAIL_RECOVERY_KEY = 'payment_email_recovery'
 
 
 def classify_payment_error(error: Exception) -> str:
@@ -77,6 +79,21 @@ def classify_payment_error(error: Exception) -> str:
     if isinstance(error, (TimeoutError, RequestException)):
         return 'indeterminate'
     return 'other'
+
+
+def is_email_rejection_error(error: Exception) -> bool:
+    if isinstance(error, ValueError):
+        return str(error) == 'Invalid email value type'
+    if not isinstance(error, BadRequestError):
+        return False
+
+    content = error.content
+    if not isinstance(content, dict):
+        return False
+    return any(
+        'email' in str(content.get(key, '')).casefold()
+        for key in ('description', 'parameter', 'field', 'message', 'code')
+    )
 
 
 def update_payment_attempt_params(
@@ -105,6 +122,80 @@ def _is_valid_payment_attempt(payment_attempt) -> bool:
         and isinstance(payment_attempt.get('payment_params'), dict)
         and payment_attempt.get('idempotency_id') is not None
     )
+
+
+def is_valid_payment_email_recovery_context(user_data: dict) -> bool:
+    if not isinstance(user_data, dict):
+        return False
+    payment_attempt = user_data.get(PAYMENT_ATTEMPT_KEY)
+    recovery = user_data.get(PAYMENT_EMAIL_RECOVERY_KEY)
+    reserve_user_data = user_data.get('reserve_user_data')
+    reserve_ticket_ids = (
+        reserve_user_data.get('ticket_ids')
+        if isinstance(reserve_user_data, dict)
+        else None
+    )
+    if (
+            not _is_valid_payment_attempt(payment_attempt)
+            or not isinstance(recovery, dict)
+            or not isinstance(reserve_ticket_ids, (list, tuple))
+            or payment_attempt.get('payment_id')
+            or payment_attempt.get('last_error') not in {
+                'local_validation', 'http_400'
+            }
+            or list(reserve_ticket_ids)
+            != list(payment_attempt['ticket_ids'])
+    ):
+        return False
+
+    receipt = payment_attempt['payment_params'].get('receipt')
+    customer = receipt.get('customer') if isinstance(receipt, dict) else None
+    return isinstance(customer, dict) and 'email' in customer
+
+
+def _payment_email(payment_attempt: dict):
+    receipt = payment_attempt['payment_params'].get('receipt', {})
+    customer = receipt.get('customer', {}) if isinstance(receipt, dict) else {}
+    return customer.get('email') if isinstance(customer, dict) else None
+
+
+def _update_payment_attempt_email(payment_attempt: dict, email: str) -> None:
+    params = deepcopy(payment_attempt['payment_params'])
+    params['receipt']['customer']['email'] = email
+    update_payment_attempt_params(payment_attempt, params)
+
+
+async def retry_payment_with_email(update, context, message, email: str):
+    if not is_valid_payment_email_recovery_context(context.user_data):
+        context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+        await update.effective_chat.send_message(
+            'Не удалось безопасно продолжить попытку оплаты. '
+            'Обратитесь к администратору; не создавайте новую бронь.')
+        return ConversationHandler.END
+
+    payment_attempt = context.user_data[PAYMENT_ATTEMPT_KEY]
+    rejected_email = context.user_data[PAYMENT_EMAIL_RECOVERY_KEY].get(
+        'rejected_email')
+    current_email = _payment_email(payment_attempt)
+    if (
+            isinstance(rejected_email, str)
+            and isinstance(current_email, str)
+            and rejected_email.strip().casefold()
+            != current_email.strip().casefold()
+    ):
+        context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+        await update.effective_chat.send_message(
+            'Не удалось безопасно продолжить попытку оплаты. '
+            'Обратитесь к администратору; не создавайте новую бронь.')
+        return ConversationHandler.END
+
+    _update_payment_attempt_email(payment_attempt, email)
+    context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+    state = await _send_payment_attempt(
+        update, context, message, payment_attempt)
+    if state == 'PAID':
+        context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+    return state
 
 
 async def request_phone_number(update, context):
@@ -557,6 +648,28 @@ async def retry_payment_request(update: Update, context: 'ContextTypes.DEFAULT_T
         update, context, message, payment_attempt)
 
 
+async def _start_payment_email_recovery(
+        update: Update,
+        context: 'ContextTypes.DEFAULT_TYPE',
+        message,
+        payment_attempt: dict,
+):
+    rejected_email = _payment_email(payment_attempt)
+    context.user_data[PAYMENT_EMAIL_RECOVERY_KEY] = {
+        'rejected_email': rejected_email if isinstance(rejected_email, str) else None,
+    }
+    text, reply_markup = await send_request_email(
+        update,
+        context,
+        message=message,
+        allow_email_confirmation=False,
+    )
+    state = 'EMAIL'
+    await set_back_context(context, state, text, reply_markup)
+    context.user_data['STATE'] = state
+    return state
+
+
 async def _send_payment_attempt(
         update: Update,
         context: 'ContextTypes.DEFAULT_TYPE',
@@ -599,13 +712,25 @@ async def _send_payment_attempt(
         state = 'CONFIRM_RESERVATION'
         context.user_data['STATE'] = state
         return state
+    except BadRequestError as e:
+        payment_attempt['last_error'] = classify_payment_error(e)
+        if is_email_rejection_error(e):
+            return await _start_payment_email_recovery(
+                update, context, message, payment_attempt)
+        context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+        raise
     except ValueError as e:
         payment_attempt['last_error'] = classify_payment_error(e)
         sub_hl_logger.error(e)
         sub_hl_logger.error(param)
+        if is_email_rejection_error(e):
+            return await _start_payment_email_recovery(
+                update, context, message, payment_attempt)
+        context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
         raise ValueError('Проблема с созданием платежа') from e
     except ConnectTimeout as e:
         payment_attempt['last_error'] = classify_payment_error(e)
+        context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
         sub_hl_logger.error(f'ConnectTimeout error: {e}')
         await update.effective_chat.send_message(
             'Проблема с соединением. Напишите об этом в бота или напрямую '
@@ -614,12 +739,16 @@ async def _send_payment_attempt(
         await clean_context_on_end_handler(sub_hl_logger, context)
         return ConversationHandler.END
     except Exception as e:
-        payment_attempt['last_error'] = classify_payment_error(e)
+        error_kind = classify_payment_error(e)
+        payment_attempt['last_error'] = error_kind
+        if error_kind != 'indeterminate':
+            context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
         raise
 
     payment_attempt['payment_id'] = payment.id
     payment_attempt['confirmation_url'] = payment.confirmation.confirmation_url
     payment_attempt.pop('last_error', None)
+    context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
     await db_postgres.update_ticket(
         context.session,
         ticket_ids[0],
@@ -951,10 +1080,23 @@ async def send_by_ticket_info(update, context):
     context.user_data['reserve_user_data']['flag_send_ticket_info'] = False
 
 
-async def send_request_email(update: Update, context):
-    text = 'Напишите email, на него вам будет направлен чек после оплаты<br><br>'
-    email = await db_postgres.get_email(context.session,
-                                        update.effective_user.id)
+async def send_request_email(
+        update: Update,
+        context,
+        message=None,
+        allow_email_confirmation: bool = True,
+):
+    if allow_email_confirmation:
+        text = (
+            'Напишите email, на него вам будет направлен чек после оплаты'
+            '<br><br>')
+        email = await db_postgres.get_email(
+            context.session, update.effective_user.id)
+    else:
+        text = (
+            'Платежная система не приняла указанный email. '
+            'Введите другой адрес для чека после оплаты.<br><br>')
+        email = None
     back_and_cancel_btn = add_btn_back_and_cancel(
         postfix_for_cancel=context.user_data['postfix_for_cancel'],
         postfix_for_back='TICKET')
@@ -970,9 +1112,14 @@ async def send_request_email(update: Update, context):
     res_text = transform_html(text)
     message_id = None
     try:
-        message = await update.callback_query.edit_message_text(
-            text=res_text.text, entities=res_text.entities, parse_mode=None,
-            reply_markup=reply_markup)
+        if message is not None:
+            message = await message.edit_text(
+                text=res_text.text, entities=res_text.entities, parse_mode=None,
+                reply_markup=reply_markup)
+        else:
+            message = await update.callback_query.edit_message_text(
+                text=res_text.text, entities=res_text.entities, parse_mode=None,
+                reply_markup=reply_markup)
         message_id = message.message_id
     except AttributeError as e:
         sub_hl_logger.error(e)

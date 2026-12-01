@@ -723,3 +723,24 @@ def test_email_normalization_strip_and_lower():
 
         loop.close()
     assert email == 'user@example.com'
+
+
+def test_update_ticket_changes_email_on_existing_ticket(monkeypatch):
+    from db import db_postgres
+
+    async def _run():
+        ticket = MagicMock(spec=Ticket)
+        ticket.email = 'old@example.com'
+        session = MagicMock()
+        session.get = AsyncMock(return_value=ticket)
+        session.commit = AsyncMock()
+
+        updated = await db_postgres.update_ticket(
+            session, 42, email='new@example.com')
+
+        session.get.assert_awaited_once_with(Ticket, 42)
+        session.commit.assert_awaited_once()
+        assert updated is ticket
+        assert ticket.email == 'new@example.com'
+
+    asyncio.run(_run())

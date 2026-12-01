@@ -8,7 +8,7 @@ from telegram.ext import (
     MessageHandler,
 )
 
-from conv_hl.reserve_conv_hl import reserve_conv_hl
+from conv_hl.reserve_conv_hl import _email_back, _email_input, reserve_conv_hl
 from conv_hl.tickets_admin_conv_hl import tickets_admin_conv_hl
 from handlers import reserve_admin_hl, reserve_hl
 from handlers.common_hl import validate_phone_or_request
@@ -80,7 +80,7 @@ def test_public_and_admin_creation_have_separate_email_paths():
         if isinstance(handler, MessageHandler)
     )
 
-    assert public_email_input.callback.__wrapped__ is reserve_hl.get_email
+    assert public_email_input.callback.__wrapped__ is _email_input
     assert admin_email_input.callback.__wrapped__ is reserve_admin_hl.get_email_admin
     assert any(
         isinstance(handler, CallbackQueryHandler)
@@ -96,7 +96,12 @@ def test_public_reservation_uses_only_public_email_callback():
     ]
 
     assert len(email_handlers) == 1
-    assert email_handlers[0].callback.__wrapped__ is reserve_hl.get_email
+    assert email_handlers[0].callback.__wrapped__ is _email_input
+    assert any(
+        isinstance(handler, CallbackQueryHandler)
+        and handler.callback is _email_back
+        for handler in reserve_conv_hl.states['EMAIL']
+    )
 
 
 def test_admin_reserve_event_selection_saves_event_text(monkeypatch):

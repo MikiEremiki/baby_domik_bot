@@ -18,6 +18,8 @@ from conv_hl import (
     handlers_event_selection,
 )
 from handlers import main_hl, offer_hl, reserve_hl, ticket_hl
+from handlers.reserve.input import recover_payment_email
+from handlers.sub_hl import PAYMENT_EMAIL_RECOVERY_KEY
 from settings.settings import COMMAND_DICT
 
 
@@ -36,6 +38,17 @@ def _guard_admin_payment_handler(handler_name):
         return await getattr(reserve_hl, handler_name)(update, context)
 
     return guarded_handler
+
+
+async def _email_input(update, context):
+    if context.user_data.get(PAYMENT_EMAIL_RECOVERY_KEY):
+        return await recover_payment_email(update, context)
+    return await reserve_hl.get_email(update, context)
+
+
+async def _email_back(update, context):
+    context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+    return await main_hl.back(update, context)
 
 
 states = {
@@ -59,10 +72,10 @@ states = {
     ],
     'EMAIL': [
         cancel_callback_handler,
-        CallbackQueryHandler(main_hl.back, pattern='^Назад-TICKET'),
+        CallbackQueryHandler(_email_back, pattern='^Назад-TICKET'),
         back_callback_handler,
-        CallbackQueryHandler(reserve_hl.get_email, pattern=r'.*email_confirm'),
-        MessageHandler(F_text_and_no_command, reserve_hl.get_email),
+        CallbackQueryHandler(_email_input, pattern=r'.*email_confirm'),
+        MessageHandler(F_text_and_no_command, _email_input),
     ],
     'PAID': [
         cancel_callback_handler,

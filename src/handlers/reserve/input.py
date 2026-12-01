@@ -23,7 +23,11 @@ from handlers.reserve.common import (
 )
 from handlers.reserve.payment import show_reservation_summary
 from handlers.sub_hl import (
+    PAYMENT_ATTEMPT_KEY,
+    PAYMENT_EMAIL_RECOVERY_KEY,
+    is_valid_payment_email_recovery_context,
     request_phone_number,
+    retry_payment_with_email,
     send_breaf_message,
     send_message_about_list_waiting,
 )
@@ -57,6 +61,81 @@ PUBLIC_EMAIL_MODES = {
     'reserve': False,
     'studio': True,
 }
+
+
+async def recover_payment_email(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
+    user_data = context.user_data
+    command = user_data.get('command')
+    if (
+            command not in PUBLIC_EMAIL_MODES
+            or not is_valid_payment_email_recovery_context(user_data)
+    ):
+        await update.effective_chat.send_message(
+            'Не удалось безопасно продолжить попытку оплаты. '
+            'Обратитесь к администратору; не создавайте новую бронь.')
+        user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+        return ConversationHandler.END
+
+    query = update.callback_query
+    if query:
+        try:
+            await query.answer()
+        except TimedOut as e:
+            reserve_hl_logger.error(e)
+        _, callback_data = remove_intent_id(query.data)
+        if callback_data.startswith('email_confirm|'):
+            email_input = callback_data.split('|', maxsplit=1)[1]
+        else:
+            email_input = None
+    else:
+        email_input = update.effective_message.text
+
+    if not isinstance(email_input, str):
+        await update.effective_chat.send_message(
+            'Введите новый email текстом, чтобы продолжить оплату.')
+        user_data['STATE'] = 'EMAIL'
+        return 'EMAIL'
+
+    email = email_input.strip().lower()
+    if not check_email(email):
+        await update.effective_chat.send_message(
+            'Неверный формат email. Введите другой адрес:')
+        user_data['STATE'] = 'EMAIL'
+        return 'EMAIL'
+
+    rejected_email = user_data[PAYMENT_EMAIL_RECOVERY_KEY].get(
+        'rejected_email')
+    if (
+            isinstance(rejected_email, str)
+            and email == rejected_email.strip().lower()
+    ):
+        await update.effective_chat.send_message(
+            'Платежная система отклонила этот адрес. Введите другой email:')
+        user_data['STATE'] = 'EMAIL'
+        return 'EMAIL'
+
+    payment_attempt = user_data[PAYMENT_ATTEMPT_KEY]
+    reserve_user_data = user_data['reserve_user_data']
+    await db_postgres.update_user(
+        session=context.session,
+        user_id=update.effective_user.id,
+        email=email,
+    )
+    for ticket_id in payment_attempt['ticket_ids']:
+        await db_postgres.update_ticket(
+            context.session, ticket_id, email=email)
+    reserve_user_data['buyer_email'] = email
+
+    message = await update.effective_chat.send_message(
+        'Email обновлён. Формирую ссылку на оплату...')
+    state = await retry_payment_with_email(
+        update, context, message, email)
+    if state is None:
+        state = 'PAID'
+    if state == 'PAID':
+        user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+    user_data['STATE'] = state
+    return state
 
 
 async def get_email(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
