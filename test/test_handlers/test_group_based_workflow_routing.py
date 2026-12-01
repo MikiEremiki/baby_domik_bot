@@ -109,6 +109,8 @@ def test_reserve_list_next_and_persistent_handlers_are_preserved():
     assert tickets_admin_conv_hl.name == 'tickets_admin'
 
 
+
+
 def test_persistent_conversations_restore_after_application_initialization():
     async def run():
         persistence = DictPersistence()
@@ -192,7 +194,7 @@ def test_persistent_ticket_transfer_restores_workflow_and_source_ticket():
 
 def test_tickets_admin_entry_point_keeps_direct_ticket_id(monkeypatch):
     async def run():
-        module = import_module('conv_hl.tickets_admin_conv_hl')
+        module = import_module('handlers.tickets_admin.inputs')
         init_dialog = AsyncMock()
         show_card = AsyncMock(return_value='CARD_STATE')
         monkeypatch.setattr(module, 'init_conv_hl_dialog', init_dialog)

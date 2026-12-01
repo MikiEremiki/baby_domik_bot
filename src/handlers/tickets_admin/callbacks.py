@@ -47,6 +47,8 @@ async def edit_and_set_state(
 async def cb_search_user(query, context: 'ContextTypes.DEFAULT_TYPE') -> int:
     """Show prompt for searching by user."""
     text = 'Введите user_id или @username пользователя:'
+    context.user_data.setdefault('tickets_admin', {})[
+        'search_user_prompt_message_id'] = query.message.message_id
     keyboard = add_btn_back_and_cancel(
         postfix_for_cancel='tickets_admin',
         postfix_for_back='MENU',
