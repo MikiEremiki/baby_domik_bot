@@ -39,6 +39,16 @@ async def show_studio(request: Request):
     return _render_static_page(request, 'studio.html')
 
 
+@router.get('/rules')
+async def show_rules(request: Request):
+    return _render_static_page(request, 'rules.html')
+
+
+@router.get('/useful-information')
+async def show_useful_information(request: Request):
+    return _render_static_page(request, 'useful_information.html')
+
+
 @router.get('/afisha')
 async def show_afisha(
     request: Request,

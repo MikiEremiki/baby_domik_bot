@@ -1,4 +1,5 @@
 import asyncio
+import re
 from datetime import datetime, timezone, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
@@ -28,6 +29,91 @@ def test_index_page_is_rendered(monkeypatch):
     assert 'rel="icon"' in response.text
     assert 'object-contain' in response.text
     assert 'w-auto' in response.text
+
+
+def test_rules_page_contains_policy_and_valid_anchors(monkeypatch):
+    with _create_web_client(monkeypatch) as client:
+        response = client.get('/rules')
+
+    assert response.status_code == 200
+    assert response.text.count('href="/rules"') == 2
+    assert 'Оплачивая билеты и посещая наши мероприятия вы соглашаетесь с данными правилами' in response.text
+    assert 'Полный расчет' in response.text
+    assert 'Основное хранилище данных — на серверах Timeweb.' in response.text
+    assert 'в Google Таблицы и используется только для промежуточной временной обработки.' in response.text
+    assert 'имена, возраст и даты рождения детей' in response.text
+    assert 'идентификаторы пользователя и чата, имя пользователя' in response.text
+    assert 'имя и URL фотографии профиля' in response.text
+    assert 'Персональные данные хранятся без ограничения срока и могут быть удалены по запросу пользователя.' in response.text
+    assert 'можно обратиться к администратору.' in response.text
+    assert 'href="https://vk.com/baby_theater_domik"' in response.text
+    assert 'href="https://t.me/BabyDomikBot"' in response.text
+    assert 'и запрос будет рассмотрен вручную' not in response.text
+    assert 'для учётной записи и входа через Telegram' not in response.text
+    assert 'а также комментарий, если он указан' not in response.text
+    assert 'Федерального закона № 152-ФЗ' in response.text
+    assert 'Условия использования абонементов требуют утверждения владельцем' in response.text
+    assert 'Возврат:</strong> возможен не менее чем за 24 часа до спектакля' not in response.text
+    assert 'Сертификат действует 6 месяцев с даты покупки' not in response.text
+    assert 'выбирайте время визита в театр так, чтобы малыш был сыт и ещё не хотел спать' not in response.text
+    assert 'Если не знаете, какой спектакль выбрать, пройдите наш тест' not in response.text
+    assert 'https://vk.ru/js/api/openapi.js' in response.text
+    assert 'VK.Widgets.Post("vk_post_-202744340_5751"' in response.text
+    assert 'VK.Widgets.Post("vk_post_-202744340_5680", -202744340, 5680, "fORaHA_4GEWcpE0xAJ5qrnCWjgo")' in response.text
+    assert 'VK.Widgets.Post("vk_post_-202744340_5891", -202744340, 5891, "RuhJUWyeFwHCuwYvbkDPbEDKWTsW")' in response.text
+    assert 'VK.Widgets.Post("vk_post_-202744340_1715", -202744340, 1715, "iapw-GTsVGwnQtpzU-CsG3o3oqD9")' in response.text
+    assert 'href="https://vk.ru/wall-202744340_5680"' in response.text
+    assert 'href="https://vk.ru/wall-202744340_5891"' in response.text
+    assert 'href="https://vk.ru/wall-202744340_1715"' in response.text
+    assert 'href="#vk_post_-202744340_5680"' in response.text
+    assert 'Полезная информация' in response.text
+    assert 'id="theater-rules"' not in response.text
+    assert 'id="faq"' not in response.text
+    assert 'Какой подарок входит в билет?' not in response.text
+    assert '/static/img/rules.jpg' not in response.text
+
+    ids = set(re.findall(r'\bid="([^"]+)"', response.text))
+    anchor_targets = re.findall(r'href="#([^"]+)"', response.text)
+    assert {
+        'table-of-contents', 'public-offer', 'privacy-policy', 'behavior-rules', 'refunds',
+        'subscriptions', 'certificates-deposits',
+    } <= ids
+    assert anchor_targets
+    assert set(anchor_targets) <= ids
+
+
+def test_useful_information_page_contains_visit_details_faq_and_valid_anchors(monkeypatch):
+    with _create_web_client(monkeypatch) as client:
+        response = client.get('/useful-information')
+
+    assert response.status_code == 200
+    assert response.text.count('href="/useful-information"') == 2
+    assert '<h1 class="text-3xl font-bold tracking-tight">Полезная информация</h1>' in response.text
+    assert 'Малая Покровская, 18, 1 этаж' in response.text
+    assert 'Вход не со стороны Ильинской' in response.text
+    assert 'Приходите за 15–20 минут до начала спектакля' in response.text
+    assert 'раскраску с героями спектаклей «Домика»' in response.text
+    assert 'Как отменить бронь?' in response.text
+    assert 'Мы находимся на пересечении улиц Ильинская и Малая Покровская. Наш адрес — Малая Покровская 18, 1 этаж. Здесь показываем, как найти главный вход.' in response.text
+    assert 'Мы понимаем, что ситуации бывают разные, и всегда идём навстречу. Прочитайте, как отменить бронь — тут подробный план действий.' in response.text
+    assert 'Можно одеться празднично, но главное — удобно! В пространстве ковровое покрытие, к нам можно в сменной обуви или в носочках. Мы бережём чистоту, поэтому просим вас надеть бахилы в коридоре перед входом в театр.' in response.text
+    assert 'На каждый спектакль мы устанавливаем рекомендуемый возраст. Выбирая спектакль в соответствии с ним, вы можете быть уверены, что сюжет спектакля будет интересен и доступен вашему ребёнку, поскольку мы ставим спектакли с учётом возрастных особенностей детей. Возрастной диапазон указан при бронировании, обращайте на него внимание.' in response.text
+    assert 'Все наши спектакли содержат интерактивы: мы за то, чтобы малыши активно участвовали в спектакле, но просим вас и вашего ребёнка сохранять таинство кулис и бережно относиться к куклам и декорациям.' in response.text
+    assert 'За 15-20 минут до начала спектакля. Этого времени хватит, чтобы без спешки снять верхнюю одежду, настроиться на просмотр и познакомиться с пространством.' in response.text
+    assert 'https://vk.ru/clip_ext.php?oid=-202744340&amp;id=456242344&amp;autoplay=1' in response.text
+    assert 'href="/rules#refunds"' in response.text
+    assert 'href="/rules#behavior-rules"' in response.text
+    assert '/static/img/rules.jpg' not in response.text
+
+    ids = set(re.findall(r'\bid="([^"]+)"', response.text))
+    anchor_targets = re.findall(r'href="#([^"]+)"', response.text)
+    assert {
+        'table-of-contents', 'location', 'before-visit', 'faq', 'faq-gift',
+        'faq-address', 'faq-cancel', 'faq-clothing', 'faq-age',
+        'faq-behavior', 'faq-arrival',
+    } <= ids
+    assert anchor_targets
+    assert set(anchor_targets) <= ids
 
 
 def test_index_page_afisha_rendered_compact_with_modal(monkeypatch):

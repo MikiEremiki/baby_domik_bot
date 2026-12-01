@@ -57,6 +57,7 @@ async def start(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
     description = context.bot_data['texts']['description']
     address = context.bot_data['texts']['address']
     ask_question = context.bot_data['texts']['ask_question']
+    site_link = 'Сайт театра: https://baby-theater-domik.ru\n\n'
     command = (
         'Для продолжения работы используйте команды:\n'
         f'/{COMMAND_DICT['RESERVE'][0]} - выбрать и оплатить билет на спектакль '
@@ -67,7 +68,7 @@ async def start(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
         '\n\n'
     )
     await update.effective_chat.send_message(
-        text=f"{start_text}{description}{command}{address}{ask_question}",
+        text=f"{start_text}{description}{command}{address}{site_link}{ask_question}",
         reply_markup=ReplyKeyboardRemove(),
         link_preview_options=LinkPreviewOptions(
             url='https://t.me/theater_domik')
