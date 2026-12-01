@@ -2056,7 +2056,7 @@ async def delete_afisha(session: AsyncSession, month: int):
 async def get_event_materials(session: AsyncSession, theater_event_id: int) -> Sequence[TheaterEventMaterial]:
     query = select(TheaterEventMaterial).where(
         TheaterEventMaterial.theater_event_id == theater_event_id
-    ).order_by(TheaterEventMaterial.sort_order)
+    ).order_by(TheaterEventMaterial.sort_order, TheaterEventMaterial.id)
     result = await session.execute(query)
     return result.scalars().all()
 
@@ -2071,7 +2071,7 @@ async def create_event_material(
 ) -> TheaterEventMaterial:
     if sort_order is None:
         materials = await get_event_materials(session, theater_event_id)
-        sort_order = len(materials)
+        sort_order = max((material.sort_order for material in materials), default=-1) + 1
     material = TheaterEventMaterial(
         theater_event_id=theater_event_id,
         title=title,
@@ -2089,7 +2089,6 @@ async def delete_event_material(session: AsyncSession, material_id: int) -> Thea
     material = await session.get(TheaterEventMaterial, material_id)
     if material is None:
         return None
-    image_url = material.image_url
     await session.delete(material)
     await session.commit()
     return material

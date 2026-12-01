@@ -103,6 +103,11 @@ def _is_granted(entry, granted: set) -> bool:
     return entry[0] in granted
 
 
+def is_menu_command(entry) -> bool:
+    """Return whether an entry represents a visible slash command."""
+    return entry.in_menu and entry[0] not in OPERATION_GRANTS
+
+
 def get_command_entry(cmd: str):
     """Look up a command entry in COMMAND_DICT by key or by cmd name.
 
@@ -472,7 +477,7 @@ async def get_user_menu_commands(user_id: int, session: AsyncSession) -> list:
     if user_id in ADMIN_ID:
         commands = []
         for entry in COMMAND_DICT.values():
-            if entry.in_menu:
+            if is_menu_command(entry):
                 commands.append(BotCommand(entry[0], entry[1]))
         return commands
 
@@ -480,7 +485,7 @@ async def get_user_menu_commands(user_id: int, session: AsyncSession) -> list:
     if is_privileged(user_id):
         commands = []
         for entry in COMMAND_DICT.values():
-            if entry.in_menu and not entry.root_only:
+            if is_menu_command(entry) and not entry.root_only:
                 commands.append(BotCommand(entry[0], entry[1]))
         return commands
 
@@ -495,7 +500,7 @@ async def get_user_menu_commands(user_id: int, session: AsyncSession) -> list:
 
     commands = []
     for entry in COMMAND_DICT.values():
-        if not entry.in_menu:
+        if not is_menu_command(entry):
             continue
         if entry.public:
             commands.append(BotCommand(entry[0], entry[1]))

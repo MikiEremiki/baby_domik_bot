@@ -877,15 +877,26 @@ async def theater_event_update_start(update: Update, context: 'ContextTypes.DEFA
         add_btn_back_and_cancel(postfix_for_cancel='settings', add_back_btn=True, postfix_for_back='3'),
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
+    rendered_text = transform_html(text)
     try:
-        await query.edit_message_text(text, reply_markup=reply_markup)
+        await query.edit_message_text(
+            rendered_text.text,
+            entities=rendered_text.entities,
+            reply_markup=reply_markup,
+            parse_mode=None,
+        )
     except BadRequest:
         try:
             await query.delete_message()
         except BadRequest:
             pass
         if query.message.chat is not None:
-            await query.message.chat.send_message(text=text, reply_markup=reply_markup)
+            await query.message.chat.send_message(
+                text=rendered_text.text,
+                entities=rendered_text.entities,
+                reply_markup=reply_markup,
+                parse_mode=None,
+            )
     return 3
 
 

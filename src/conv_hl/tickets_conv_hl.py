@@ -5,7 +5,8 @@ from telegram.ext import CommandHandler, CallbackQueryHandler
 
 from handlers.tickets_user import TICKETS_MENU, show_tickets, tickets_callback
 from conv_hl import (
-    build_conversation_handler, common_fallbacks, cancel_callback_handler,
+    back_callback_handler, build_conversation_handler,
+    cancel_callback_handler, common_fallbacks,
 )
 from settings.settings import COMMAND_DICT
 
@@ -16,6 +17,7 @@ tickets_conv_hl = build_conversation_handler(
     ],
     states={
         TICKETS_MENU: [
+            back_callback_handler,
             cancel_callback_handler,
             CallbackQueryHandler(tickets_callback, pattern='^tickets:'),
         ],

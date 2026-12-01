@@ -115,8 +115,24 @@ async def handle_search_user(
     context: 'ContextTypes.DEFAULT_TYPE',
 ) -> int:
     """Поиск пользователя по user_id или @username."""
+    tickets_admin_data = context.user_data.setdefault('tickets_admin', {})
+    prompt_message_id = tickets_admin_data.pop(
+        'search_user_prompt_message_id', None)
+    if prompt_message_id:
+        try:
+            await context.bot.edit_message_reply_markup(
+                chat_id=update.effective_chat.id,
+                message_id=prompt_message_id,
+                reply_markup=None,
+            )
+        except BadRequest as error:
+            tickets_admin_logger.warning(
+                'Could not remove the tickets admin user search keyboard: %s',
+                error,
+            )
+
     text = update.effective_message.text.strip()
-    clean = text.lstrip('@')
+    clean = text.lstrip('@').lower()
 
     user = None
     if clean.isdigit():
@@ -138,9 +154,11 @@ async def handle_search_user(
             postfix_for_cancel='tickets_admin',
             add_back_btn=False,
         )
-        await update.effective_chat.send_message(
+        prompt_message = await update.effective_chat.send_message(
             text=text_err, reply_markup=InlineKeyboardMarkup([keyboard]),
             message_thread_id=_get_thread_id(update))
+        tickets_admin_data['search_user_prompt_message_id'] = (
+            prompt_message.message_id)
         return SEARCH_USER
 
     return await show_compact_ticket_list(update, context, user.tickets, f'Билеты: {clean}')

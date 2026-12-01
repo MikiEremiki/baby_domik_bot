@@ -47,6 +47,7 @@ baby_domik_bot/
 │   │   +-- main_hl.py          # Стартовые команды (/start, /help)
 │   │   +-- common_hl.py        # Общие обработчики
 │   │   +-- afisha_hl.py        # Афиша спектаклей
+│   │   +-- event_materials_hl.py # Материалы спектаклей: список, загрузка, удаление
 │   │   +-- profile_hl.py       # Профиль пользователя (CRUD участников, ~400 строк; tickets-функции ре-экспортирует из tickets_user)
 │   │   +-- tickets_user.py     # Клиентский просмотр билетов /tickets (список, детали, чек, ~370 строк)
 │   │   +-- support_hl.py       # Админская панель: CRUD спектаклей, билетов, промо
@@ -103,6 +104,7 @@ baby_domik_bot/
 │   │   +-- profile_conv_hl.py  # Диалог /profile (включая вложенный просмотр билетов)
 │   │   +-- tickets_conv_hl.py  # Диалог /tickets (клиентский, список билетов)
 │   │   +-- tickets_admin_conv_hl.py # Диалог /tickets_admin (админский, импортирует логику из handlers/tickets_admin/)
+│   │   +-- event_materials_conv_hl.py # Диалог загрузки и форматированного текста материалов
 │   │   +-- reserve_common_hl.py  # Общие состояния бронирования
 │   │   L-- *_conv_hl.py        # Состояния и переходы для сложных диалогов
 │   │
@@ -141,7 +143,8 @@ baby_domik_bot/
 +-- static/                     # СТАТИЧЕСКИЕ ФАЙЛЫ
 │   +-- css/
 │   │   L-- site.css            # Стили веб-интерфейса
-│   L-- img/                    # Изображения
+│   L-- img/
+│       L-- event-materials/    # Загруженные изображения материалов спектаклей
 │
 +-- test/                       # ТЕСТЫ (pytest, 728 тестов, 30 файлов)
 │   +-- conftest.py             # Общие фикстуры: DB, Telegram, FastAPI моки
@@ -207,6 +210,20 @@ YooKassa → POST /yookassa (FastAPI)
   → NATS (тема sales_report)
   → sales_hl.py → Отчёт админам
 ```
+
+#### 2.5 Материалы спектакля
+
+```
+Админ → /settings → База данных → Репертуар → спектакль → Материалы
+  → event_materials_hl.py / event_materials_conv_hl.py
+  → PostgreSQL (theater_event_materials, theater_events.materials_footer_text)
+  → static/img/event-materials/
+
+Посетитель → GET /event/{id} → pages.py → Jinja2 event_details.html
+  → карусель, окно полного описания и полноэкранный просмотр изображения
+```
+
+Подробности управления и формата текста: [`docs/EVENT_MATERIALS.md`](EVENT_MATERIALS.md).
 
 ---
 

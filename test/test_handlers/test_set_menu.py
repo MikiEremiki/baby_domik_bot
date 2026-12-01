@@ -46,6 +46,36 @@ def test_set_menu_only_in_menu_commands():
     assert 'root_cmd' not in cmd_names
 
 
+def test_set_menu_excludes_operation_grants_even_if_legacy_config_lists_them():
+    operation_commands = {
+        'RESERVE_ADMIN': CommandEntry(
+            'reserve_admin', 'Создание билета', public=False, in_menu=True),
+        'MIGRATION_ADMIN': CommandEntry(
+            'migration_admin', 'Перенос билета', public=False, in_menu=True),
+    }
+    bot = AsyncMock()
+
+    async def _run():
+        with patch('utilities.utl_func.COMMAND_DICT', operation_commands), \
+             patch('permissions.OPERATION_GRANTS', {
+                 'reserve_admin': 'Создание билета',
+                 'migration_admin': 'Перенос билета',
+             }), \
+             patch('utilities.utl_func.ADMIN_GROUP_ID', []), \
+             patch('utilities.utl_func.ADMIN_CHAT_ID', [123]), \
+             patch('utilities.utl_func.SUPERADMIN_CHAT_ID', [456]):
+            from utilities.utl_func import set_menu
+            await set_menu(bot)
+
+    asyncio.run(_run())
+
+    assert all(
+        command.command not in {'reserve_admin', 'migration_admin'}
+        for call in bot.set_my_commands.call_args_list
+        for command in call.kwargs['commands']
+    )
+
+
 def test_set_menu_root_only_excluded_from_non_root():
     """root_only commands should only appear in superadmin scope."""
     fixture_dict = {
