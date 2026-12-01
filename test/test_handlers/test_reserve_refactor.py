@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 from telegram.ext import (
@@ -139,6 +140,59 @@ def test_admin_reserve_event_selection_saves_event_text(monkeypatch):
         assert state == 'TICKET'
         assert context.user_data['reserve_user_data']['text_select_event'] == (
             'Информация о событии')
+
+    asyncio.run(run())
+
+
+def test_tickets_admin_create_lists_available_event_ids(monkeypatch):
+    async def run():
+        message = MagicMock(id=42)
+        query = MagicMock()
+        query.data = 'id'
+        query.edit_message_text = AsyncMock(return_value=message)
+        query.answer = AsyncMock()
+
+        update = MagicMock()
+        update.callback_query = query
+        update.effective_user = MagicMock()
+
+        event = MagicMock(
+            id=456,
+            theater_event=MagicMock(name='Колобок'),
+            datetime_event=datetime(2030, 1, 1, 15, 0, tzinfo=timezone.utc),
+        )
+        get_events = AsyncMock(return_value=[event])
+        monkeypatch.setattr(
+            reserve_admin_hl.db_postgres,
+            'get_schedule_events_filtered',
+            get_events,
+        )
+        set_back_context = AsyncMock()
+        monkeypatch.setattr(
+            reserve_admin_hl, 'set_back_context', set_back_context)
+
+        context = MagicMock()
+        context.session = object()
+        context.user_data = {
+            'STATE': 1,
+            'postfix_for_cancel': 'tickets_admin',
+            'command': 'tickets_admin:create',
+        }
+
+        state = await reserve_admin_hl.enter_event_id(update, context)
+
+        assert state == 2
+        text = query.edit_message_text.call_args.kwargs['text']
+        assert 'Введите id события' in text
+        assert 'ID 456' in text
+        assert 'Колобок' in text
+        get_events.assert_awaited_once()
+        query.answer.assert_awaited_once()
+
+        filters = get_events.call_args.kwargs
+        assert filters['actual_only'] is False
+        assert filters['flag_turn_in_bot'] == 'true'
+        assert filters['populate_seats'] is False
 
     asyncio.run(run())
 

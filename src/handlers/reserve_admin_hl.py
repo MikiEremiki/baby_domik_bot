@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta
 
 from sulguk import transform_html
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -27,6 +28,7 @@ from utilities.utl_func import (
     create_str_info_by_schedule_event_id,
     set_back_context,
 )
+from utilities.utl_date import to_moscow_dt
 from utilities.utl_googlesheets import update_ticket_db_and_gspread
 from utilities.utl_kbd import (
     add_btn_back_and_cancel,
@@ -364,6 +366,23 @@ async def enter_event_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ))
 
     text = 'Введите id события'
+    if context.user_data.get('command') == 'tickets_admin:create':
+        schedule_events = await db_postgres.get_schedule_events_filtered(
+            context.session,
+            actual_only=False,
+            from_datetime=datetime.now() - timedelta(days=7),
+            flag_turn_in_bot='true',
+            populate_seats=False,
+        )
+        event_lines = []
+        for event in schedule_events:
+            name = event.theater_event.name if event.theater_event else 'Без названия'
+            name = name[:50]
+            date_str = to_moscow_dt(event.datetime_event).strftime('%d.%m %H:%M')
+            event_lines.append(
+                f'• ID {event.id}: {name} ({date_str})')
+        text += '\n\nАктуальные спектакли:\n'
+        text += '\n'.join(event_lines) or 'Нет спектаклей в выбранном диапазоне.'
 
     reply_markup = InlineKeyboardMarkup([
         add_btn_back_and_cancel(
