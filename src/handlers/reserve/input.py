@@ -175,7 +175,6 @@ def _finish_payment_email_recovery(context, state):
 
 
 async def recover_payment_email(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
-    user_data = context.user_data
     if not await _ensure_payment_email_recovery_context(update, context):
         return ConversationHandler.END
 
