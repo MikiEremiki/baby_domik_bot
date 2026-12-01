@@ -53,6 +53,8 @@ async def test_handle_search_user_removes_prompt_keyboard_and_normalizes_input(
     assert state == SEARCH_USER
     statement = context.session.execute.await_args.args[0]
     assert expected_query in statement.compile().params.values()
+    if isinstance(expected_query, str):
+        assert 'lower(users.username)' in str(statement).lower()
     context.bot.edit_message_reply_markup.assert_awaited_once_with(
         chat_id=456,
         message_id=321,

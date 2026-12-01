@@ -9,7 +9,7 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import BadRequest
 from telegram.ext import ContextTypes
 
-from sqlalchemy import select, or_
+from sqlalchemy import select, or_, func
 from sqlalchemy.orm import selectinload
 
 from db import db_postgres
@@ -144,7 +144,7 @@ async def handle_search_user(
     else:
         stmt = select(User).options(
             selectinload(User.tickets)
-        ).where(User.username == clean)
+        ).where(func.lower(User.username) == clean)
         result = await context.session.execute(stmt)
         user = result.scalar_one_or_none()
 
