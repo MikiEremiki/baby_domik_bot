@@ -3,6 +3,7 @@ import logging
 import uuid
 
 from requests import ConnectTimeout
+from requests.exceptions import RequestException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
@@ -19,6 +20,7 @@ from telegram.constants import ChatAction
 from telegram.error import BadRequest, NetworkError, TimedOut
 from telegram.ext import ContextTypes, ConversationHandler
 from yookassa import Payment
+from yookassa.domain.exceptions.bad_request_error import BadRequestError
 
 from api.googlesheets import write_client_reserve
 from api.gspread_pub import publish_write_client_reserve
@@ -64,6 +66,45 @@ from utilities.utl_ticket import (
 )
 
 sub_hl_logger = logging.getLogger('bot.sub_hl')
+PAYMENT_ATTEMPT_KEY = 'payment_attempt'
+
+
+def classify_payment_error(error: Exception) -> str:
+    if isinstance(error, ValueError) and str(error) == 'Invalid email value type':
+        return 'local_validation'
+    if isinstance(error, BadRequestError):
+        return 'http_400'
+    if isinstance(error, (TimeoutError, RequestException)):
+        return 'indeterminate'
+    return 'other'
+
+
+def update_payment_attempt_params(
+        payment_attempt: dict,
+        payment_params: dict,
+) -> None:
+    if payment_params == payment_attempt['payment_params']:
+        return
+
+    last_error = payment_attempt.get('last_error')
+    if last_error == 'http_400':
+        payment_attempt['idempotency_id'] = uuid.uuid4()
+    elif last_error != 'local_validation':
+        raise RuntimeError(
+            'Cannot change payment parameters after an uncertain result')
+
+    payment_attempt['payment_params'] = payment_params
+    payment_attempt.pop('last_error', None)
+
+
+def _is_valid_payment_attempt(payment_attempt) -> bool:
+    return (
+        isinstance(payment_attempt, dict)
+        and isinstance(payment_attempt.get('ticket_ids'), (list, tuple))
+        and bool(payment_attempt['ticket_ids'])
+        and isinstance(payment_attempt.get('payment_params'), dict)
+        and payment_attempt.get('idempotency_id') is not None
+    )
 
 
 async def request_phone_number(update, context):
@@ -474,7 +515,59 @@ async def create_and_send_payment(
         command=command,
         promo_id=reserve_user_data.get('applied_promo_id')
     )
-    idempotency_id = uuid.uuid4()
+    payment_attempt = {
+        'ticket_ids': list(ticket_ids),
+        'payment_params': param,
+        'idempotency_id': uuid.uuid4(),
+    }
+    context.user_data[PAYMENT_ATTEMPT_KEY] = payment_attempt
+    reserve_user_data['ticket_ids'] = list(ticket_ids)
+
+    return await _send_payment_attempt(
+        update, context, message, payment_attempt)
+
+
+async def retry_payment_request(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
+    payment_attempt = context.user_data.get(PAYMENT_ATTEMPT_KEY)
+    if not _is_valid_payment_attempt(payment_attempt):
+        await update.effective_chat.send_message(
+            'Не удалось безопасно повторить попытку оплаты. '
+            'Не создавайте новую бронь; обратитесь к администратору.')
+        return ConversationHandler.END
+
+    if payment_attempt.get('payment_id'):
+        await update.effective_chat.send_message(
+            'Платёж по этой брони уже создан. Проверьте предыдущее сообщение.')
+        return 'PAID'
+
+    if payment_attempt.get('last_error') != 'indeterminate':
+        await update.effective_chat.send_message(
+            'Не удалось безопасно повторить попытку оплаты. '
+            'Не создавайте новую бронь; обратитесь к администратору.')
+        return ConversationHandler.END
+
+    message = update.callback_query.message
+    if message is None:
+        await update.effective_chat.send_message(
+            'Не удалось безопасно повторить попытку оплаты. '
+            'Не создавайте новую бронь; обратитесь к администратору.')
+        return ConversationHandler.END
+
+    return await _send_payment_attempt(
+        update, context, message, payment_attempt)
+
+
+async def _send_payment_attempt(
+        update: Update,
+        context: 'ContextTypes.DEFAULT_TYPE',
+        message,
+        payment_attempt: dict,
+):
+    reserve_user_data = context.user_data['reserve_user_data']
+    ticket_ids = payment_attempt['ticket_ids']
+    param = payment_attempt['payment_params']
+    idempotency_id = payment_attempt['idempotency_id']
+
     try:
         text_loading = '\n\n⏳ Формирую ссылку на оплату...'
         await message.edit_text(text_loading)
@@ -484,6 +577,7 @@ async def create_and_send_payment(
             timeout=10.0
         )
     except TimeoutError as e:
+        payment_attempt['last_error'] = classify_payment_error(e)
         sub_hl_logger.error(
             f'YooKassa gateway error for ticket_ids={ticket_ids}: {e}')
 
@@ -506,22 +600,12 @@ async def create_and_send_payment(
         context.user_data['STATE'] = state
         return state
     except ValueError as e:
+        payment_attempt['last_error'] = classify_payment_error(e)
         sub_hl_logger.error(e)
         sub_hl_logger.error(param)
-        if e == 'Invalid email value type':
-            sub_hl_logger.error(email)
-            await update.effective_chat.send_message(
-                f'Платежная система не приняла почту: {email}\n\n'
-                f'Попробуйте еще раз и/или укажите другую почту.'
-            )
-            text, reply_markup = await send_request_email(update, context)
-            state = 'EMAIL'
-
-            await set_back_context(context, state, text, reply_markup)
-            context.user_data['STATE'] = state
-            return state
-        raise ValueError('Проблема с созданием платежа')
+        raise ValueError('Проблема с созданием платежа') from e
     except ConnectTimeout as e:
+        payment_attempt['last_error'] = classify_payment_error(e)
         sub_hl_logger.error(f'ConnectTimeout error: {e}')
         await update.effective_chat.send_message(
             'Проблема с соединением. Напишите об этом в бота или напрямую '
@@ -529,7 +613,13 @@ async def create_and_send_payment(
         )
         await clean_context_on_end_handler(sub_hl_logger, context)
         return ConversationHandler.END
+    except Exception as e:
+        payment_attempt['last_error'] = classify_payment_error(e)
+        raise
 
+    payment_attempt['payment_id'] = payment.id
+    payment_attempt['confirmation_url'] = payment.confirmation.confirmation_url
+    payment_attempt.pop('last_error', None)
     await db_postgres.update_ticket(
         context.session,
         ticket_ids[0],

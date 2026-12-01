@@ -24,6 +24,7 @@ from handlers.sub_hl import (
     forward_message_to_admin,
     processing_successful_payment,
     remove_button_from_last_message,
+    retry_payment_request,
     send_by_ticket_info,
 )
 from settings.settings import COMMAND_DICT, RESERVE_TIMEOUT, SUBSCRIPTION_INFO_BOT
@@ -761,8 +762,11 @@ async def retry_payment(update: Update,
     # Удаляем кнопки и показываем спиннер
     await query.edit_message_reply_markup(reply_markup=None)
 
-    # Повторно вызываем создание платежа для сохраненных параметров
-    return await create_and_send_payment(update, context)
+    state = await retry_payment_request(update, context)
+    if state is None:
+        state = 'PAID'
+    context.user_data['STATE'] = state
+    return state
 
 
 async def conversation_timeout(
