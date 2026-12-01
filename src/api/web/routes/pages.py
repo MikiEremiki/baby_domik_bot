@@ -298,6 +298,11 @@ async def show_event_details(
         'id': e.id,
         'title': e.name,
         'description': e.note or '',
+        'materials_footer_text': (
+            e.materials_footer_text
+            if isinstance(getattr(e, 'materials_footer_text', None), str)
+            else ''
+        ),
         'duration': e.duration.strftime('%H:%M') if e.duration else '',
         'age': f'{e.min_age_child}+',
         'sessions': sessions,
@@ -306,7 +311,7 @@ async def show_event_details(
     # Materials carousel data
     materials = []
     if e.materials:
-        for m in e.materials:
+        for m in sorted(e.materials, key=lambda material: (material.sort_order, material.id)):
             materials.append({
                 'id': m.id,
                 'title': m.title,

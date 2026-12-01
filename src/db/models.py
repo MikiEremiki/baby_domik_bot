@@ -1,7 +1,9 @@
 from datetime import datetime, date, time
 from typing import Optional, List
 
-from sqlalchemy import ForeignKey, BigInteger, Integer, Numeric, JSON, UniqueConstraint, Enum, String
+from sqlalchemy import (
+    ForeignKey, BigInteger, Integer, Numeric, JSON, UniqueConstraint, Enum,
+    String, Text)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from db import BaseModel, BaseModelTimed
@@ -274,6 +276,7 @@ class TheaterEvent(BaseModel):
     price_type: Mapped[PriceType] = mapped_column(Enum(PriceType, name='price_type'), default=PriceType.NONE)
     note: Mapped[Optional[str]]
     link: Mapped[Optional[str]]
+    materials_footer_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     schedule_events: Mapped[List['ScheduleEvent']] = relationship(
         back_populates='theater_event', lazy='selectin')

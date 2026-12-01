@@ -66,6 +66,73 @@ def test_event_details_page_is_rendered(monkeypatch):
     assert 'tel:+79991400114' not in response.text
 
 
+def test_event_details_materials_carousel_is_sorted(monkeypatch):
+    mock_event, _ = _create_mock_theater_event()
+    mock_event.materials_footer_text = '<b>Текст после карусели</b>'
+    mock_event.materials = [
+        MagicMock(
+            id=2,
+            title='Второй материал',
+            description=(
+                '<b>Описание 2</b><br>Продолжение 2<br>'
+                '<a href="https://example.com">Подробнее</a>'
+            ),
+            image_url='static/img/event-materials/second.jpg',
+            sort_order=2,
+        ),
+        MagicMock(
+            id=1,
+            title='Первый материал',
+            description=(
+                '<b>Описание 1</b><br>Продолжение 1<br>'
+                '<a href="https://example.com">Подробнее</a>'
+            ),
+            image_url='static/img/event-materials/first.jpg',
+            sort_order=1,
+        ),
+    ]
+    monkeypatch.setattr(pages, 'get_theater_event', AsyncMock(return_value=mock_event))
+
+    with _create_web_client(monkeypatch) as client:
+        response = client.get('/event/1')
+        stylesheet = client.get('/static/css/site.css')
+
+    assert response.status_code == 200
+    assert stylesheet.status_code == 200
+    first_image = response.text.index('/static/img/event-materials/first.jpg')
+    second_image = response.text.index('/static/img/event-materials/second.jpg')
+    assert first_image < second_image
+    assert 'Дополнительные материалы' in response.text
+    assert 'data-event-material-open="1"' in response.text
+    assert 'Читать полностью' in response.text
+    assert 'event-material-rich-text' in response.text
+    assert '<a href="https://example.com">Подробнее</a>' in response.text
+    assert '<b>Описание 1</b><br>Продолжение 1<br>' in response.text
+    assert 'event-material-modal' in response.text
+    material_template = response.text.split(
+        '<template id="event-material-content-1">', 1)[1].split('</template>', 1)[0]
+    assert material_template.index('Описание 1') < material_template.index(
+        '<img src="/static/img/event-materials/first.jpg"')
+    assert 'site.css?v=10' in response.text
+    assert '#075985' in stylesheet.text
+    assert '<b>Текст после карусели</b>' in response.text
+    assert response.text.index('id="materials-carousel"') < response.text.index(
+        'id="materials-footer"')
+    assert 'event-material-modal-dialog' in response.text
+    assert 'event-material-modal-image' in response.text
+    assert 'site.css?v=10' in response.text
+    assert '.event-material-modal-dialog' in stylesheet.text
+    assert 'overflow-y: auto' in stylesheet.text
+    assert 'max-height: calc(100vh - 2rem)' in stylesheet.text
+    assert '.event-material-modal-image' in stylesheet.text
+    assert 'max-height: min(35vh, 20rem)' in stylesheet.text
+    assert 'data-event-material-fullscreen' in response.text
+    assert 'Полноэкранный просмотр изображения' in response.text
+    assert 'closeEventMaterialFullscreen()' in response.text
+    assert '.event-material-fullscreen-image' in stylesheet.text
+    assert 'max-height: calc(100vh - 2rem)' in stylesheet.text
+
+
 def test_event_details_returns_404_for_unknown_event(monkeypatch):
     monkeypatch.setattr(pages, 'get_theater_event', AsyncMock(return_value=None))
     with _create_web_client(monkeypatch) as client:
