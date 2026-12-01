@@ -1,6 +1,7 @@
 from telegram.ext import (
     CallbackQueryHandler,
     CommandHandler,
+    ConversationHandler,
     MessageHandler,
     filters,
 )
@@ -18,6 +19,24 @@ from conv_hl import (
 )
 from handlers import main_hl, offer_hl, reserve_hl, ticket_hl
 from settings.settings import COMMAND_DICT
+
+
+async def _confirm_go_pay(update, context):
+    command = context.user_data.get('command', '')
+    if isinstance(command, str) and command.startswith('tickets_admin'):
+        return ConversationHandler.END
+    return await reserve_hl.confirm_go_pay(update, context)
+
+
+def _guard_admin_payment_handler(handler_name):
+    async def guarded_handler(update, context):
+        command = context.user_data.get('command', '')
+        if isinstance(command, str) and command.startswith('tickets_admin'):
+            return ConversationHandler.END
+        return await getattr(reserve_hl, handler_name)(update, context)
+
+    return guarded_handler
+
 
 states = {
     'TICKET': [
@@ -47,25 +66,29 @@ states = {
     ],
     'PAID': [
         cancel_callback_handler,
-        CallbackQueryHandler(reserve_hl.confirm_payment, pattern='^confirm_payment$'),
-        CallbackQueryHandler(reserve_hl.processing_successful_notification, pattern='Next'),
+        CallbackQueryHandler(
+            _guard_admin_payment_handler('confirm_payment'),
+            pattern='^confirm_payment$'),
+        CallbackQueryHandler(
+            _guard_admin_payment_handler('processing_successful_notification'),
+            pattern='Next'),
         MessageHandler(
             filters.PHOTO | filters.Document.ALL,
-            reserve_hl.forward_photo_or_file
+            _guard_admin_payment_handler('forward_photo_or_file')
         ),
     ],
     'WAIT_RECEIPT': [
         cancel_callback_handler,
         MessageHandler(
             filters.PHOTO | filters.Document.ALL,
-            reserve_hl.handle_receipt_file
+            _guard_admin_payment_handler('handle_receipt_file')
         ),
     ],
     'WAIT_DOCUMENT': [
         cancel_callback_handler,
         MessageHandler(
             filters.PHOTO | filters.Document.ALL,
-            reserve_hl.handle_certificate_file
+            _guard_admin_payment_handler('handle_certificate_file')
         ),
     ],
     'LIST_MODE': [
@@ -114,8 +137,10 @@ states = {
     'CONFIRM_RESERVATION': [
         cancel_callback_handler,
         CallbackQueryHandler(main_hl.back, pattern='^Назад-CHILDREN'),
-        CallbackQueryHandler(reserve_hl.confirm_go_pay, pattern='^PAY$'),
-        CallbackQueryHandler(reserve_hl.retry_payment, pattern='^retry_payment$'),
+        CallbackQueryHandler(_confirm_go_pay, pattern='^PAY$'),
+        CallbackQueryHandler(
+            _guard_admin_payment_handler('retry_payment'),
+            pattern='^retry_payment$'),
         CallbackQueryHandler(reserve_hl.reset_promo, pattern='^RESET_PROMO$'),
         CallbackQueryHandler(reserve_hl.ask_promo_code, pattern='^PROMO$'),
         CallbackQueryHandler(reserve_hl.apply_option_promo, pattern='^PROMO_OPTION'),
@@ -151,7 +176,9 @@ reserve_conv_hl = build_conversation_handler(
     entry_points=[
         CommandHandler(COMMAND_DICT['RESERVE'][0], reserve_hl.choice_mode),
         CommandHandler(COMMAND_DICT['LIST'][0], reserve_hl.choice_list_mode),
-        CallbackQueryHandler(reserve_hl.processing_successful_notification, pattern='Next'),
+        CallbackQueryHandler(
+            _guard_admin_payment_handler('processing_successful_notification'),
+            pattern='Next'),
     ],
     states=states,
     fallbacks=common_fallbacks,

@@ -137,8 +137,9 @@ def test_canceling_transfer_returns_to_tickets_admin_menu(monkeypatch):
         tickets_admin_module = importlib.import_module(
             'conv_hl.tickets_admin_conv_hl')
 
+        cancel_common = AsyncMock()
         monkeypatch.setattr(
-            'handlers.main_hl.cancel_common', AsyncMock())
+            'handlers.main_hl.cancel_common', cancel_common)
         monkeypatch.setattr(
             'handlers.main_hl.clean_context_on_end_handler', AsyncMock())
         monkeypatch.setattr(
@@ -146,8 +147,9 @@ def test_canceling_transfer_returns_to_tickets_admin_menu(monkeypatch):
 
         result = await main_hl.cancel(update, context)
 
-        assert result == MENU
-        enter_menu.assert_awaited_once_with(update, context)
+        assert result == ConversationHandler.END
+        cancel_common.assert_awaited_once()
+        enter_menu.assert_not_awaited()
 
     asyncio.run(run())
 
@@ -186,11 +188,55 @@ def test_migrated_source_ticket_stops_before_database_and_sheets(monkeypatch):
     asyncio.run(run())
 
 
+def test_custom_transfer_progress_updates_one_message(monkeypatch):
+    migration_module = importlib.import_module('handlers.reserve_admin_hl')
+
+    async def run():
+        status_message = MagicMock()
+        status_message.edit_text = AsyncMock(return_value=status_message)
+        update = MagicMock()
+        update.effective_message.message_thread_id = 77
+        update.effective_chat.send_message = AsyncMock(
+            return_value=status_message)
+        context = MagicMock()
+        context.session = MagicMock()
+        context.user_data = {'command': 'tickets_admin:migration'}
+        source_ticket = MagicMock(status=TicketStatus.CREATED, id=10)
+        new_ticket = MagicMock(id=20)
+
+        monkeypatch.setattr(
+            migration_module, '_migrate_ticket_db',
+            AsyncMock(return_value=new_ticket))
+
+        async def sync_sheets(*args):
+            send_status = args[-1]
+            await send_status('Обновляю клиентскую базу...')
+            await send_status(
+                'Обновляю клиентскую базу...\nВозвращаю места...')
+            return new_ticket.id
+
+        monkeypatch.setattr(
+            migration_module, '_sync_gspread_migration', sync_sheets)
+
+        result = await migration_module.execute_ticket_migration(
+            update, context, source_ticket, 5, 3000,
+            reserve_user_data={},
+        )
+
+        assert result == 20
+        update.effective_chat.send_message.assert_awaited_once_with(
+            text='Обновляю клиентскую базу...', message_thread_id=77)
+        status_message.edit_text.assert_awaited_once_with(
+            'Обновляю клиентскую базу...\nВозвращаю места...')
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize('transfer_handler', [
     cb_ticket_selected,
     cb_custom_ticket_params,
 ])
-def test_transfer_completion_uses_new_ticket_and_shows_results_in_order(
+def test_transfer_completion_opens_new_ticket_without_extra_messages(
     monkeypatch, transfer_handler,
 ):
     async def run():
@@ -198,8 +244,7 @@ def test_transfer_completion_uses_new_ticket_and_shows_results_in_order(
         update = MagicMock()
         update.callback_query = None
         update.effective_message.message_thread_id = 12
-        update.effective_chat.send_message = AsyncMock(
-            side_effect=lambda **kwargs: events.append(('confirmation', kwargs)))
+        update.effective_chat.send_message = AsyncMock()
         context = MagicMock()
         context.user_data = {
             'command': 'tickets_admin:migration',
@@ -207,16 +252,10 @@ def test_transfer_completion_uses_new_ticket_and_shows_results_in_order(
         }
         context.session = MagicMock()
 
-        async def show_buyer(update_arg, context_arg, ticket_id):
-            events.append(('buyer', ticket_id))
-            return 'BUYER_CARD'
-
         async def show_ticket(update_arg, context_arg, ticket_id, *, edit=True):
             events.append(('ticket', ticket_id, edit))
             return 'TICKET_CARD'
 
-        monkeypatch.setattr(
-            'handlers.tickets_admin.buyer.show_buyer_card', show_buyer)
         monkeypatch.setattr(
             'handlers.tickets_admin.display.show_ticket_card', show_ticket)
         monkeypatch.setattr(
@@ -240,10 +279,8 @@ def test_transfer_completion_uses_new_ticket_and_shows_results_in_order(
         result = await transfer_handler(update, context)
 
         assert result == 'TICKET_CARD'
-        assert [event[0] for event in events] == ['confirmation', 'buyer', 'ticket']
-        assert '20' in events[0][1]['text']
-        assert events[1] == ('buyer', 20)
-        assert events[2] == ('ticket', 20, False)
+        assert events == [('ticket', 20, False)]
+        update.effective_chat.send_message.assert_not_awaited()
 
     asyncio.run(run())
 
@@ -330,9 +367,8 @@ def test_unverifiable_transfer_status_requires_manual_check(monkeypatch):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize('failed_action', ['confirmation', 'buyer', 'ticket'])
-def test_transfer_completion_continues_after_ui_delivery_failure(
-    monkeypatch, caplog, failed_action,
+def test_transfer_completion_continues_after_ticket_card_delivery_failure(
+    monkeypatch, caplog,
 ):
     async def run():
         events = []
@@ -340,12 +376,7 @@ def test_transfer_completion_continues_after_ui_delivery_failure(
         update.callback_query = None
         update.effective_message.message_thread_id = 12
 
-        async def send_confirmation(**kwargs):
-            events.append('confirmation')
-            if failed_action == 'confirmation':
-                raise RuntimeError('confirmation delivery failed')
-
-        update.effective_chat.send_message = AsyncMock(side_effect=send_confirmation)
+        update.effective_chat.send_message = AsyncMock()
         context = MagicMock()
         context.user_data = {
             'command': 'tickets_admin:migration',
@@ -353,19 +384,10 @@ def test_transfer_completion_continues_after_ui_delivery_failure(
         }
         context.session = MagicMock()
 
-        async def show_buyer(*args):
-            events.append('buyer')
-            if failed_action == 'buyer':
-                raise RuntimeError('buyer card delivery failed')
-
         async def show_ticket(*args, **kwargs):
             events.append('ticket')
-            if failed_action == 'ticket':
-                raise RuntimeError('ticket card delivery failed')
-            return 'TICKET_CARD'
+            raise RuntimeError('ticket card delivery failed')
 
-        monkeypatch.setattr(
-            'handlers.tickets_admin.buyer.show_buyer_card', show_buyer)
         monkeypatch.setattr(
             'handlers.tickets_admin.display.show_ticket_card', show_ticket)
         monkeypatch.setattr(
@@ -380,8 +402,9 @@ def test_transfer_completion_continues_after_ui_delivery_failure(
         with caplog.at_level('ERROR'):
             await cb_ticket_selected(update, context)
 
-        assert events == ['confirmation', 'buyer', 'ticket']
-        assert 'delivery failed' in caplog.text
+        assert events == ['ticket']
+        update.effective_chat.send_message.assert_not_awaited()
+        assert 'ticket card delivery failed' in caplog.text
 
     asyncio.run(run())
 
@@ -473,6 +496,7 @@ def test_post_commit_error_still_finishes_transfer_when_new_id_is_saved(monkeypa
         result = await cb_ticket_selected(update, context)
 
         assert result == 'TICKET_CARD'
-        assert events == ['confirmation', 'buyer', 'ticket']
+        assert events == ['ticket']
+        update.effective_chat.send_message.assert_not_awaited()
 
     asyncio.run(run())

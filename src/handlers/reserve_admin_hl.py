@@ -201,11 +201,28 @@ async def execute_ticket_migration(
     Google Sheets обновляется только после успешного commit.
 
     :param send_status: Асинхронная функция(text) для отправки статуса пользователю.
-                        Если None, статус отправляется в чат как новое сообщение.
+                        Если None, первый статус отправляется в чат, а следующие
+                        редактируют это сообщение.
     """
     if send_status is None:
+        status_message = None
+        message_thread_id = (
+            update.effective_message.message_thread_id
+            if update.effective_message else None
+        )
+
         async def send_status(text: str) -> None:
-            await update.effective_chat.send_message(text=text)
+            nonlocal status_message
+            if status_message is None:
+                status_message = await update.effective_chat.send_message(
+                    text=text, message_thread_id=message_thread_id)
+                return
+
+            try:
+                status_message = await status_message.edit_text(text)
+            except BadRequest:
+                status_message = await update.effective_chat.send_message(
+                    text=text, message_thread_id=message_thread_id)
 
     # Check if already migrated
     if original_ticket.status == TicketStatus.MIGRATED:

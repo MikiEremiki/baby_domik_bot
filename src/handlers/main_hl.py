@@ -1057,9 +1057,6 @@ async def cancel(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
             await cancel_common(update, text)
             if '|' in query.data:
                 await cancel_tickets_db_and_gspread(update, context)
-            await clean_context_on_end_handler(main_handlers_logger, context)
-            from conv_hl.tickets_admin_conv_hl import enter_tickets_admin
-            return await enter_tickets_admin(update, context)
         case 'tickets':
             text += '<b>Действие отменено</b>'
             await cancel_common(update, text)
@@ -1191,6 +1188,10 @@ async def help_cmd(update: Update, context: 'ContextTypes.DEFAULT_TYPE'):
 
 async def feedback_send_msg(update: Update,
                             context: 'ContextTypes.DEFAULT_TYPE'):
+    command = context.user_data.get('command')
+    if isinstance(command, str) and command.startswith('tickets_admin'):
+        return
+
     main_handlers_logger.info('FEEDBACK from user %s', update.effective_user.id)
 
     if update.edited_message:

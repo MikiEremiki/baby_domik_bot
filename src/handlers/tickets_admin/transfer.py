@@ -158,11 +158,15 @@ async def _show_transfer_ticket_card(
         update: Update,
         context: ContextTypes.DEFAULT_TYPE,
         ticket_id: int,
+        *,
+        edit: bool = False,
 ) -> str:
     from .display import show_ticket_card
 
+    context.user_data['command'] = 'tickets_admin'
+    context.user_data['postfix_for_cancel'] = 'tickets_admin'
     try:
-        return await show_ticket_card(update, context, ticket_id, edit=False)
+        return await show_ticket_card(update, context, ticket_id, edit=edit)
     except Exception:
         transfer_logger.exception(
             'Failed to deliver final ticket card after transfer')
@@ -175,8 +179,6 @@ async def _complete_transfer(
         ticket_id: int,
 ) -> str:
     from utilities.utl_func import clean_context_on_end_handler
-
-    from .buyer import show_buyer_card
 
     try:
         await clean_context_on_end_handler(transfer_logger, context)
@@ -213,17 +215,8 @@ async def _complete_transfer(
         )
         return await _show_transfer_ticket_card(update, context, ticket_id)
 
-    await _send_transfer_message(
-        update,
-        f'✅ Перенос успешно завершён. Новый билет #{ticket_id}.',
-    )
-    try:
-        await show_buyer_card(update, context, ticket_id)
-    except Exception:
-        transfer_logger.exception(
-            'Failed to deliver buyer text after ticket transfer')
-
-    return await _show_transfer_ticket_card(update, context, ticket_id)
+    return await _show_transfer_ticket_card(
+        update, context, ticket_id, edit=bool(update.callback_query))
 
 
 async def _finish_transfer(
@@ -278,5 +271,7 @@ async def cb_transfer_back(
         ticket_id = context.user_data.get('reserve_admin_data', {}).get('ticket_id')
 
     if ticket_id is not None:
+        context.user_data['command'] = 'tickets_admin'
+        context.user_data['postfix_for_cancel'] = 'tickets_admin'
         return await show_ticket_card(update, context, ticket_id, edit=False)
     return MENU
