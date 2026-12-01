@@ -19,11 +19,18 @@ from conv_hl import (
 )
 from handlers import main_hl, offer_hl, reserve_hl, ticket_hl
 from handlers.reserve.input import recover_payment_email
-from handlers.sub_hl import PAYMENT_EMAIL_RECOVERY_KEY
+from handlers.sub_hl import (
+    PAYMENT_EMAIL_RECOVERY_KEY,
+    resume_payment_email_recovery,
+)
 from settings.settings import COMMAND_DICT
 
 
 async def _confirm_go_pay(update, context):
+    if context.user_data.get(PAYMENT_EMAIL_RECOVERY_KEY):
+        await update.callback_query.answer()
+        return await resume_payment_email_recovery(update, context)
+
     command = context.user_data.get('command', '')
     if isinstance(command, str) and command.startswith('tickets_admin'):
         return ConversationHandler.END
@@ -47,7 +54,6 @@ async def _email_input(update, context):
 
 
 async def _email_back(update, context):
-    context.user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
     return await main_hl.back(update, context)
 
 
@@ -73,6 +79,8 @@ states = {
     'EMAIL': [
         cancel_callback_handler,
         CallbackQueryHandler(_email_back, pattern='^Назад-TICKET'),
+        CallbackQueryHandler(
+            _email_back, pattern='^Назад-CONFIRM_RESERVATION'),
         back_callback_handler,
         CallbackQueryHandler(_email_input, pattern=r'.*email_confirm'),
         MessageHandler(F_text_and_no_command, _email_input),

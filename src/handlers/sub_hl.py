@@ -104,9 +104,7 @@ def update_payment_attempt_params(
         return
 
     last_error = payment_attempt.get('last_error')
-    if last_error == 'http_400':
-        payment_attempt['idempotency_id'] = uuid.uuid4()
-    elif last_error != 'local_validation':
+    if last_error != 'local_validation':
         raise RuntimeError(
             'Cannot change payment parameters after an uncertain result')
 
@@ -663,11 +661,26 @@ async def _start_payment_email_recovery(
         context,
         message=message,
         allow_email_confirmation=False,
+        postfix_for_back='CONFIRM_RESERVATION',
     )
     state = 'EMAIL'
     await set_back_context(context, state, text, reply_markup)
     context.user_data['STATE'] = state
     return state
+
+
+async def resume_payment_email_recovery(update, context):
+    user_data = context.user_data
+    payment_attempt = user_data.get(PAYMENT_ATTEMPT_KEY)
+    if not is_valid_payment_email_recovery_context(user_data):
+        user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+        await update.effective_chat.send_message(
+            'Не удалось безопасно продолжить попытку оплаты. '
+            'Обратитесь к администратору; не создавайте новую бронь.')
+        return ConversationHandler.END
+
+    return await _start_payment_email_recovery(
+        update, context, update.callback_query.message, payment_attempt)
 
 
 async def _send_payment_attempt(
@@ -1085,6 +1098,7 @@ async def send_request_email(
         context,
         message=None,
         allow_email_confirmation: bool = True,
+        postfix_for_back: str = 'TICKET',
 ):
     if allow_email_confirmation:
         text = (
@@ -1099,7 +1113,7 @@ async def send_request_email(
         email = None
     back_and_cancel_btn = add_btn_back_and_cancel(
         postfix_for_cancel=context.user_data['postfix_for_cancel'],
-        postfix_for_back='TICKET')
+        postfix_for_back=postfix_for_back)
 
     email_confirm_btn, text = await create_email_confirm_btn(text, email)
 

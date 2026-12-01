@@ -25,6 +25,7 @@ from handlers.reserve.payment import show_reservation_summary
 from handlers.sub_hl import (
     PAYMENT_ATTEMPT_KEY,
     PAYMENT_EMAIL_RECOVERY_KEY,
+    create_and_send_payment,
     is_valid_payment_email_recovery_context,
     request_phone_number,
     retry_payment_with_email,
@@ -121,15 +122,23 @@ async def recover_payment_email(update: Update, context: 'ContextTypes.DEFAULT_T
         user_id=update.effective_user.id,
         email=email,
     )
-    for ticket_id in payment_attempt['ticket_ids']:
-        await db_postgres.update_ticket(
-            context.session, ticket_id, email=email)
     reserve_user_data['buyer_email'] = email
 
-    message = await update.effective_chat.send_message(
-        'Email обновлён. Формирую ссылку на оплату...')
-    state = await retry_payment_with_email(
-        update, context, message, email)
+    if payment_attempt.get('last_error') == 'http_400':
+        user_data.pop(PAYMENT_EMAIL_RECOVERY_KEY, None)
+        user_data.pop(PAYMENT_ATTEMPT_KEY, None)
+        reserve_user_data.pop('ticket_ids', None)
+        reserve_user_data['changed_seat'] = False
+        state = await create_and_send_payment(update, context)
+    else:
+        for ticket_id in payment_attempt['ticket_ids']:
+            await db_postgres.update_ticket(
+                context.session, ticket_id, email=email)
+
+        message = await update.effective_chat.send_message(
+            'Email обновлён. Формирую ссылку на оплату...')
+        state = await retry_payment_with_email(
+            update, context, message, email)
     if state is None:
         state = 'PAID'
     if state == 'PAID':
