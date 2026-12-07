@@ -52,7 +52,16 @@ def test_rules_page_contains_policy_and_valid_anchors(monkeypatch):
     assert 'для учётной записи и входа через Telegram' not in response.text
     assert 'а также комментарий, если он указан' not in response.text
     assert 'Федерального закона № 152-ФЗ' in response.text
-    assert 'Условия использования абонементов требуют утверждения владельцем' in response.text
+    assert 'Абонемент на 5 спектаклей в театр Домик по тарифу 1 взрослый + 1 ребенок.' in response.text
+    assert 'Приобретая абонемент, вы экономите 20%.' in response.text
+    assert 'Абонемент действует 12 месяцев со дня покупки.' in response.text
+    assert 'Абонемент распространяется на репертуарные спектакли (не новогодние!), которые идут в театре круглый год.' in response.text
+    assert 'Абонемент нельзя вернуть.' in response.text
+    assert 'Покупка и бронирование по абонементу первого спектакля осуществляется через сайт или бот.' in response.text
+    assert 'Последующие 4 посещения нужно бронировать через чат-бот в тг или через администратора в группе ВК.' in response.text
+    assert 'Для бронирования нужно выбрать дату, время, ввести данные, а потом вместо перехода по ссылке на оплату приложить чек об оплате абонемента.' in response.text
+    assert 'Если будут вопросы — обращайтесь!' in response.text
+    assert 'Условия использования абонементов требуют утверждения владельцем' not in response.text
     assert 'Возврат:</strong> возможен не менее чем за 24 часа до спектакля' not in response.text
     assert 'Сертификат действует 6 месяцев с даты покупки' not in response.text
     assert 'выбирайте время визита в театр так, чтобы малыш был сыт и ещё не хотел спать' not in response.text
