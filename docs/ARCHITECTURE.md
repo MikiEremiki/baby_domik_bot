@@ -148,16 +148,17 @@ baby_domik_bot/
 │   L-- img/
 │       L-- event-materials/    # Загруженные изображения материалов спектаклей
 │
-+-- test/                       # ТЕСТЫ (pytest, 728 тестов, 30 файлов)
++-- test/                       # ТЕСТЫ (pytest, 905 собранных тестов, 51 Python-файл)
 │   +-- conftest.py             # Общие фикстуры: DB, Telegram, FastAPI моки
 │   +-- test_schedule/          # Расписание и авторассылки (8 файлов)
-│   +-- test_handlers/          # Обработчики Telegram (8 файлов)
-│   +-- test_api/               # FastAPI веб-сервис (5 файлов)
+│   +-- test_handlers/          # Обработчики Telegram (20 файлов)
+│   +-- test_api/               # FastAPI веб-сервис (7 файлов)
 │   +-- test_db/                # БД и миграции (1 файл)
 │   +-- test_permissions/       # Права доступа (1 файл)
-│   +-- test_tickets/           # Билеты и чеки (3 файла)
+│   +-- test_tickets/           # Билеты и чеки (5 файлов)
 │   +-- test_events/            # События и площадки (2 файла)
-│   L-- test_sales/             # Рассылки и продажи (1 файл)
+│   +-- test_sales_*.py         # Тесты рассылок и продаж (5 файлов в корне test/)
+│   L-- test_utl_tg.py          # Утилиты Telegram
 │
 +-- config/                     # КОНФИГУРАЦИЯ (игнорируется в Git)
 │   +-- alembic.ini             # Конфигурация Alembic

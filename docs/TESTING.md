@@ -36,17 +36,27 @@ test/
 ├── test_events/             # События и площадки (2 файла)
 │   ├── test_list_past_events.py
 │   └── test_multi_location_events.py
-├── test_handlers/           # Обработчики Telegram (10 файлов)
+├── test_handlers/           # Обработчики Telegram (20 файлов)
 │   ├── test_command_access_ui.py
 │   ├── test_command_permission_middleware.py
+│   ├── test_context_lifecycle.py
+│   ├── test_event_materials.py
+│   ├── test_feedback_and_tickets_admin_continue.py
+│   ├── test_get_email_mode.py
 │   ├── test_glob_on_off_and_reserve_check.py
+│   ├── test_group_based_workflow_routing.py
+│   ├── test_payment_email_recovery.py
 │   ├── test_reserve_admin_improvements.py
 │   ├── test_reserve_common_hl.py
 │   ├── test_reserve_refactor.py
+│   ├── test_rules_links.py
 │   ├── test_set_menu.py
 │   ├── test_settings_access.py
 │   ├── test_tick_scheduler.py
-│   └── test_tickets_admin_transfer.py
+│   ├── test_ticket_creation_from_cabinet.py
+│   ├── test_tickets_admin_transfer.py
+│   ├── test_tickets_admin_user_search.py
+│   └── test_tickets_user.py
 ├── test_permissions/        # Права доступа (1 файл)
 │   └── test_permissions_settings_keys.py
 ├── test_sales_availability.py  # Фильтрация сеансов и HTML-форматирование
