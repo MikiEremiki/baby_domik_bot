@@ -13,6 +13,7 @@ async def init_conv_hl_dialog(update, context: 'ContextTypes.DEFAULT_TYPE'):
         )
         return ConversationHandler.END
     await clean_context(context)
+    context.user_data.pop('select_mode', None)
     state = 'START'
     context.user_data['STATE'] = state
     command = extract_command(update.effective_message.text)

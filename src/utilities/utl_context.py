@@ -21,7 +21,10 @@ async def clean_context_on_end_handler(logger, context):
         logger.info('STATE не задан')
 
     for key in (
-            'command', 'common_data', 'birthday_user_data',
+            'command', 'postfix_for_cancel', 'select_mode', 'repertoire_group',
+            'month_afisha', 'reply_markup', 'support_message_id',
+            'theater_event', 'schedule_event', 'promotion', 'new_promotion',
+            'message', 'sales', 'common_data', 'birthday_user_data',
             'reserve_user_data', 'reserve_admin_data',
             'editing_auto_sending', 'new_auto_sending'):
         context.user_data.pop(key, None)
