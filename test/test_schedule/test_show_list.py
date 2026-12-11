@@ -1,6 +1,7 @@
 """Unit tests for SHOW_LIST auto-publishing: build_show_list_text, publish_show_list_to_topic, dedup."""
 import asyncio
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from schedule.auto_sending import (
@@ -9,7 +10,7 @@ from schedule.auto_sending import (
     publish_show_list_to_topic,
     RECIPIENT_SELECTORS,
 )
-from db.enum import AutoSendingTrigger, TicketStatus
+from db.enum import AgeType, AutoSendingTrigger, TicketStatus
 
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -156,6 +157,17 @@ class TestBuildShowListText:
         from db import db_postgres
 
         ticket = _make_ticket(ticket_id=42, status=TicketStatus.PAID, base_ticket_id=100)
+        ticket.notes = "не показывать"
+        ticket.people = [
+            SimpleNamespace(
+                name="Анна", age_type=AgeType.adult,
+                adult=SimpleNamespace(), child=None,
+            ),
+            SimpleNamespace(
+                name="Маша", age_type=AgeType.child,
+                adult=None, child=SimpleNamespace(age=5),
+            ),
+        ]
         base_ticket = _make_base_ticket(bt_id=100, name="Взрослый")
         se = _make_schedule_event(se_id=1, tickets=[ticket])
         te = _make_theater_event()
@@ -168,11 +180,17 @@ class TestBuildShowListText:
             patch.object(db_postgres, 'get_default_place', new=AsyncMock(return_value=default_place)),
             patch('utilities.utl_func.get_formatted_date_and_time_of_event',
                   new=AsyncMock(return_value=('15.11.2026', '18:00'))),
-            patch('utilities.utl_func.format_ticket_contacts', return_value="Источник: не указан<br>Покупатель: Неизвестен<br>Телефон: +79991234567<br>Email: test@example.com"),
         ):
             html_text, bt_list = await build_show_list_text(session, se)
 
         assert "42" in html_text
+        assert "Источник:" not in html_text
+        assert "Email:" not in html_text
+        assert "Примечание:" not in html_text
+        assert "Взрослый: Анна" in html_text
+        assert "Дети: Маша 5" in html_text
+        assert html_text.index("Взрослый: Анна") < html_text.index("Дети: Маша 5")
+        assert "Телефон: +79991234567" in html_text
         assert len(bt_list) == 1
         assert bt_list[0][0] == base_ticket
         assert bt_list[0][1] == ticket

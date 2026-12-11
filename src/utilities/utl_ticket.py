@@ -10,7 +10,14 @@ from utilities.utl_googlesheets import write_to_return_seats_for_sale
 utl_ticket_logger = logging.getLogger('bot.utl_ticket')
 
 
-def format_ticket_contacts(ticket: 'Ticket', full_name: str | None = None, html: bool = False) -> str:
+def format_ticket_contacts(
+        ticket: 'Ticket',
+        full_name: str | None = None,
+        html: bool = False,
+        *,
+        include_source: bool = True,
+        include_email: bool = True,
+) -> str:
     """Форматирует контакты и источник билета в единый блок текста.
 
     Возвращает строку с разделением на строки:
@@ -30,13 +37,13 @@ def format_ticket_contacts(ticket: 'Ticket', full_name: str | None = None, html:
     separator = '<br>' if html else '\n'
     lines: list[str] = []
 
-    # Источник
-    if ticket.source == TicketSource.WEBSITE:
-        lines.append('Источник: Сайт')
-    elif ticket.source == TicketSource.BOT:
-        lines.append('Источник: Бот')
-    else:
-        lines.append('Источник: не указан')
+    if include_source:
+        if ticket.source == TicketSource.WEBSITE:
+            lines.append('Источник: Сайт')
+        elif ticket.source == TicketSource.BOT:
+            lines.append('Источник: Бот')
+        else:
+            lines.append('Источник: не указан')
 
     # Покупатель
     user = ticket.user
@@ -57,11 +64,11 @@ def format_ticket_contacts(ticket: 'Ticket', full_name: str | None = None, html:
     else:
         lines.append('Телефон: не указан')
 
-    # Email
-    if ticket.email:
-        lines.append(f'Email: {ticket.email}')
-    else:
-        lines.append('Email: не указан')
+    if include_email:
+        if ticket.email:
+            lines.append(f'Email: {ticket.email}')
+        else:
+            lines.append('Email: не указан')
 
     return separator.join(lines)
 

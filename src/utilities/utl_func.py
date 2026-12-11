@@ -24,7 +24,7 @@ from telegram.error import BadRequest
 from sulguk import transform_html
 
 from db import ScheduleEvent, db_postgres, TheaterEvent, Ticket, BaseTicket
-from db.enum import TicketStatus
+from db.enum import AgeType, TicketStatus
 from settings import parse_settings
 from utilities.utl_date import to_moscow_dt
 from utilities.utl_context import clean_context_on_end_handler
@@ -1076,22 +1076,25 @@ async def add_clients_data_to_text(
         tickets_info: List[Tuple[BaseTicket, Ticket]]):
     text = ''
     for base_ticket, ticket in tickets_info:
-        contacts_block = format_ticket_contacts(ticket, html=True)
+        contacts_block = format_ticket_contacts(
+            ticket, html=True, include_source=False, include_email=False)
 
-        # Дети — из ticket.people
+        adult_names = []
         child_str = ''
         for person in ticket.people:
-            if hasattr(person.child, 'age'):
+            if person.age_type == AgeType.adult and person.adult and person.name:
+                adult_names.append(person.name)
+            elif person.age_type == AgeType.child and hasattr(person.child, 'age'):
                 child_str += f'{person.name} {person.child.age}<br>'
 
         text += '<br>__________<br>'
         text += f'<code>{ticket.id}</code> | {base_ticket.name}'
         text += f'<br>{contacts_block}'
+        if adult_names:
+            text += f'<br>Взрослый: {", ".join(adult_names)}'
         if child_str:
             text += f'<br>Дети: {child_str}'
         text += f'<br>Статус билета: {ticket.status.value}'
-        if ticket.notes:
-            text += f'<br>Примечание: {ticket.notes.replace(chr(10), "<br>")}'
     return text
 
 
